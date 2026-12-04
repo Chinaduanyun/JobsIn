@@ -87,6 +87,11 @@ export default function TasksPage() {
     refresh()
     refreshStatuses()
     tasksApi.platforms().then(setPlatforms).catch(() => {})
+    // Readiness can change while no collection task is running.
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible') refreshStatuses()
+    }, 10000)
+    return () => clearInterval(timer)
   }, [])
 
   const hasRunningTask = taskList.some(t => t.status === 'running')
@@ -256,7 +261,7 @@ export default function TasksPage() {
     setSuggestedKeywords(prev => prev.map((k, i) => i === index ? { ...k, status: 'rejected' as const } : k))
   }
 
-  const browserReady = browserStatus?.logged_in && (browserStatus?.cookies_count ?? 0) > 0
+  const browserReady = extConnected && browserStatus?.logged_in === true
   const getPlatformName = (key: string) => platforms.find(p => p.key === key)?.name || key
   const getTaskGroupKey = (task: CollectionTask) => task.config_key || `${task.platform}::${task.keyword}::${task.city}::${task.salary}`
   const getTaskSummary = (task: CollectionTask) => {

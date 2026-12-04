@@ -1,11 +1,11 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import AppLayout from '@/components/layout/AppLayout'
-import DashboardPage from '@/pages/DashboardPage'
-import JobsPage from '@/pages/JobsPage'
-import RecommendationsPage from '@/pages/RecommendationsPage'
+import TodayPage from '@/pages/TodayPage'
+import WorkspacePage from '@/pages/WorkspacePage'
+import ProfilePage from '@/pages/ProfilePage'
+import SettingsPage from '@/pages/SettingsPage'
 import ApplicationsPage from '@/pages/ApplicationsPage'
 import TasksPage from '@/pages/TasksPage'
-import ResumesPage from '@/pages/ResumesPage'
 import WorkspacePreview from '@/pages/WorkspacePreview'
 
 function App() {
@@ -14,13 +14,15 @@ function App() {
       <Routes>
         <Route path="/preview" element={<WorkspacePreview />} />
         <Route element={<AppLayout />}>
-          <Route path="/" element={<DashboardPage />} />
-          <Route path="/jobs" element={<JobsPage />} />
-          <Route path="/recommendations" element={<RecommendationsPage />} />
+          <Route path="/" element={<TodayPage />} />
+          <Route path="/jobs" element={<WorkspacePage />} />
+          <Route path="/pipeline" element={<WorkspacePage pipeline />} />
+          <Route path="/profile" element={<ProfilePage />} />
+          <Route path="/recommendations" element={<Navigate to="/jobs" replace />} />
           <Route path="/applications" element={<ApplicationsPage />} />
           <Route path="/tasks" element={<TasksPage />} />
-          <Route path="/resumes" element={<ResumesPage />} />
-          <Route path="/settings" element={<Navigate to="/" replace />} />
+          <Route path="/resumes" element={<Navigate to="/profile" replace />} />
+          <Route path="/settings" element={<SettingsPage />} />
         </Route>
       </Routes>
     </BrowserRouter>

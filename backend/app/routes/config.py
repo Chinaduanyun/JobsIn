@@ -25,7 +25,10 @@ async def get_config(session: AsyncSession = Depends(get_session)):
     result = await session.execute(select(SystemConfig))
     rows = {r.key: r.value for r in result.scalars().all()}
     # 返回时合并默认值
-    return {k: rows.get(k, v) for k, v in DEFAULTS.items()}
+    result = {k: rows.get(k, v) for k, v in DEFAULTS.items()}
+    result['ai_key_configured'] = 'true' if rows.get('ai_api_key') else 'false'
+    result['ai_api_key'] = ''
+    return result
 
 
 @router.put("")
@@ -33,10 +36,12 @@ async def update_config(data: dict, session: AsyncSession = Depends(get_session)
     for key, value in data.items():
         if key not in DEFAULTS:
             continue
+        if key == 'ai_api_key' and not str(value).strip():
+            continue
         existing = await session.get(SystemConfig, key)
         if existing:
             existing.value = str(value)
         else:
             session.add(SystemConfig(key=key, value=str(value)))
     await session.commit()
-    return {"ok": True}
+    return await get_config(session)

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "JobsIn 助手",
-  "version": "1.6.6",
+  "version": "1.6.8",
   "description": "JobsIn：基于简历匹配、AI 推荐与 Chrome 扩展执行的岗位发现与投递工具",
   "permissions": [
     "tabs",
@@ -11,8 +11,8 @@
     "alarms"
   ],
   "host_permissions": [
-    "https://www.zhipin.com/*",
-    "https://login.zhipin.com/*",
+    "https://*.zhipin.com/*",
+    "http://*.zhipin.com/*",
     "http://localhost:27788/*",
     "http://127.0.0.1:27788/*"
   ],

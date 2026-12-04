@@ -5,10 +5,12 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
+from urllib.parse import urlsplit
 
 from app.database import init_db
-from app.routes import jobs, tasks, resumes, ai, browser, config, applications, extension
+from app.routes import jobs, tasks, resumes, ai, browser, config, applications, extension, workspace
+from app.services import work_queue
 
 # 配置日志级别 — app 模块用 DEBUG
 logging.basicConfig(
@@ -22,7 +24,11 @@ logging.getLogger("app").setLevel(logging.DEBUG)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
-    yield
+    await work_queue.start()
+    try:
+        yield
+    finally:
+        await work_queue.stop()
 
 
 app = FastAPI(title="JobsIn", version="1.6.6", lifespan=lifespan)
@@ -31,12 +37,30 @@ APP_VERSION = "1.6.6"
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=["http://127.0.0.1:27788", "http://localhost:27788", "http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origin_regex=r"chrome-extension://[a-p]{32}",
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
+@app.middleware('http')
+async def local_origin_guard(request: Request, call_next):
+    host = request.headers.get('host', '').split(':', 1)[0].lower()
+    if host not in {'localhost', '127.0.0.1', 'test'}:
+        return JSONResponse({'detail': '不允许此主机名访问本地工作台'}, status_code=403)
+    origin = request.headers.get('origin')
+    if request.url.path.startswith('/api/') and origin:
+        parsed = urlsplit(origin)
+        local_ui = origin in {'http://localhost:27788', 'http://127.0.0.1:27788', 'http://localhost:5173', 'http://127.0.0.1:5173'}
+        extension_origin = parsed.scheme == 'chrome-extension' and len(parsed.netloc) == 32 and all(c in 'abcdefghijklmnop' for c in parsed.netloc)
+        companion_origin = origin == 'https://www.zhipin.com' and request.url.path in {'/api/extension/companion-save', '/api/extension/generate-greeting'}
+        if not (local_ui or extension_origin or companion_origin):
+            return JSONResponse({'detail': '不允许此网页访问本地工作台'}, status_code=403)
+    return await call_next(request)
+
+
 # API 路由
+app.include_router(workspace.router, prefix='/api/workspace', tags=['workspace'])
 app.include_router(jobs.router, prefix="/api/jobs", tags=["jobs"])
 app.include_router(tasks.router, prefix="/api/tasks", tags=["tasks"])
 app.include_router(resumes.router, prefix="/api/resumes", tags=["resumes"])

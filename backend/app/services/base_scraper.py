@@ -250,12 +250,12 @@ class BaseScraper(ABC):
                         if detail_salary and (not list_salary or '?' in list_salary or not any(c.isdigit() for c in list_salary)):
                             job_data["salary"] = detail_salary
                         job_data.update(detail)
+                        if not job_data.get('description', '').strip():
+                            raise ExtensionTransportError('岗位详情不完整，请检查登录或稍后重试')
                     except ExtensionTransportError as e:
-                        if "安全验证" in str(e):
-                            raise
-                        logger.warning("[%s] 抓详情通道失败，跳过当前岗位 %s: %s", self.PLATFORM, job_data.get("url"), e)
+                        raise
                     except Exception as e:
-                        logger.warning("[%s] 抓详情失败 %s: %s", self.PLATFORM, job_data.get("url"), e)
+                        raise ExtensionTransportError(f'岗位详情提取失败: {e}') from e
 
                     saved = await self._save_job(job_data, task_id)
                     if saved:

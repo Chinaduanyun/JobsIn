@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""Dependency-free CLI and MCP stdio adapter for the same local JobsIn API."""
+import argparse
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+BASE=os.environ.get('JOBSIN_URL','http://127.0.0.1:27788').rstrip('/')
+
+def api(path,method='GET',body=None):
+    request=urllib.request.Request(BASE+'/api/'+path,data=json.dumps(body).encode() if body is not None else None,headers={'Content-Type':'application/json'},method=method)
+    try:
+        with urllib.request.urlopen(request,timeout=30) as response:return json.load(response)
+    except urllib.error.HTTPError as error:
+        try:message=json.load(error).get('detail','请求失败')
+        except Exception:message='请求失败'
+        raise RuntimeError(f'{error.code}: {message}') from None
+    except urllib.error.URLError:
+        raise RuntimeError('LOCAL_SERVICE_UNAVAILABLE: 请先运行 python start.py') from None
+
+TOOLS={
+ 'discovery_start':('默认分析全部已有岗位并推荐；只有显式mode=collect才采集新岗位，不发送消息',{'mode':{'type':'string','enum':['existing','collect']},'keywords':{'type':'array','items':{'type':'string'},'maxItems':3},'city':{'type':'string'},'analyze_existing':{'type':'boolean'}},lambda a:api('discovery/runs','POST',a)),
+ 'discovery_list':('查看自动发现进度',{},lambda a:api('discovery/runs')),
+ 'discovery_cancel':('停止指定发现任务及其拥有的评分任务',{'run_id':{'type':'string'}},lambda a:api('discovery/runs/'+a['run_id']+'/cancel','POST',{})),
+ 'opportunities_list':('查看当前目标下已评分推荐',{},lambda a:api('discovery/opportunities')),
+ 'workspace_status':('读取本机连接、档案与任务状态',{},lambda a:api('workspace/status')),
+ 'jobs_list':('读取岗位，支持关键词与进展筛选',{'keyword':{'type':'string'},'stage':{'type':'string'},'page':{'type':'integer','minimum':1}},lambda a:api('workspace/jobs?'+__import__('urllib.parse',fromlist=['urlencode']).urlencode(a))),
+ 'job_analyze':('按当前简历分析岗位；返回持久化任务ID',{'job_id':{'type':'integer'},'force':{'type':'boolean'}},lambda a:api('workspace/analyze','POST',a)),
+ 'greeting_generate':('生成沟通草稿，不发送消息',{'job_id':{'type':'integer'},'force':{'type':'boolean'}},lambda a:api('workspace/greeting','POST',a)),
+ 'task_inspect':('读取任务状态和结果',{'task_id':{'type':'string'}},lambda a:api('workspace/tasks/'+a['task_id'])),
+ 'task_cancel':('取消任务；已发起的模型调用可能仍计费',{'task_id':{'type':'string'}},lambda a:api('workspace/tasks/'+a['task_id']+'/cancel','POST',{})),
+ 'job_set_stage':('记录人工求职进展，不代表核验过的投递回执',{'job_id':{'type':'integer'},'stage':{'type':'string','enum':['new','saved','contacted','interview','closed']},'note':{'type':'string'}},lambda a:api('workspace/jobs/'+str(a['job_id']),'PATCH',{k:v for k,v in a.items() if k!='job_id'})),
+ 'collection_create':('创建采集计划，不自动启动',{'keyword':{'type':'string'},'city':{'type':'string'},'max_pages':{'type':'integer','minimum':1}},lambda a:api('tasks','POST',a)),
+ 'collection_start':('在已登录的Chrome执行采集，不投递',{'task_id':{'type':'integer'}},lambda a:api('tasks/'+str(a['task_id'])+'/start','POST',{})),
+}
+REQUIRED={'discovery_cancel':['run_id'],'job_analyze':['job_id'],'greeting_generate':['job_id'],'task_inspect':['task_id'],'task_cancel':['task_id'],'job_set_stage':['job_id','stage'],'collection_create':['keyword'],'collection_start':['task_id']}
+
+def mcp():
+    for line in sys.stdin:
+        ident=None
+        try:
+            request=json.loads(line);ident=request.get('id');method=request.get('method');params=request.get('params',{})
+            if ident is None:continue
+            if method=='initialize':result={'protocolVersion':'2024-11-05','capabilities':{'tools':{}},'serverInfo':{'name':'jobsin','version':'2.0.0'}}
+            elif method=='ping':result={}
+            elif method=='tools/list':result={'tools':[{'name':name,'description':desc,'inputSchema':{'type':'object','properties':props,'required':REQUIRED.get(name,[]),'additionalProperties':False},'annotations':{'readOnlyHint':name in ('workspace_status','jobs_list','task_inspect')}} for name,(desc,props,_) in TOOLS.items()]}
+            elif method=='tools/call':
+                name=params['name'];args=params.get('arguments',{})
+                if name not in TOOLS:raise ValueError('Unknown tool')
+                if any(k not in args for k in REQUIRED.get(name,[])):raise ValueError('Missing required argument')
+                if any(k not in TOOLS[name][1] for k in args):raise ValueError('Unknown argument')
+                try:result={'content':[{'type':'text','text':json.dumps(TOOLS[name][2](args),ensure_ascii=False)}]}
+                except Exception as e:result={'isError':True,'content':[{'type':'text','text':str(e)}]}
+            else:
+                print(json.dumps({'jsonrpc':'2.0','id':ident,'error':{'code':-32601,'message':'Method not found'}}),flush=True);continue
+            print(json.dumps({'jsonrpc':'2.0','id':ident,'result':result},ensure_ascii=False),flush=True)
+        except Exception as e:
+            print(json.dumps({'jsonrpc':'2.0','id':ident,'error':{'code':-32602,'message':str(e)}}),flush=True)
+
+def main():
+    parser=argparse.ArgumentParser(description='JobsIn 本地工作台 CLI（不会自动发送求职消息）')
+    parser.add_argument('command',choices=['doctor','status','jobs','analyze','greeting','tasks','collect','mcp'])
+    parser.add_argument('action',nargs='?')
+    parser.add_argument('--json',action='store_true');parser.add_argument('--job-id',type=int);parser.add_argument('--task-id');parser.add_argument('--keyword',default='');parser.add_argument('--city',default='杭州');parser.add_argument('--stage');parser.add_argument('--force',action='store_true')
+    args=parser.parse_args()
+    if args.command=='mcp':
+        if args.action!='serve':parser.error('使用 jobsin mcp serve')
+        return mcp()
+    try:
+        if args.command in ('status','doctor'):result=api('workspace/status')
+        elif args.command=='jobs':
+            if args.action not in (None,'list'):parser.error('使用 jobsin jobs list')
+            result=TOOLS['jobs_list'][2]({k:v for k,v in {'keyword':args.keyword,'stage':args.stage}.items() if v})
+        elif args.command in ('analyze','greeting'):
+            if not args.job_id:parser.error('需要 --job-id')
+            result=api('workspace/'+args.command,'POST',{'job_id':args.job_id,'force':args.force})
+        elif args.command=='tasks':
+            if not args.task_id:parser.error('需要 --task-id')
+            if args.action not in ('inspect','cancel'):parser.error('tasks inspect 或 tasks cancel')
+            result=TOOLS['task_'+args.action][2]({'task_id':args.task_id})
+        elif args.command=='collect':
+            if args.action=='create':result=api('tasks','POST',{'keyword':args.keyword,'city':args.city})
+            elif args.action=='start' and args.task_id:result=api('tasks/'+str(int(args.task_id))+'/start','POST',{})
+            else:parser.error('collect create --keyword ... 或 collect start --task-id ...')
+        print(json.dumps(result,ensure_ascii=False,indent=2))
+    except Exception as e:
+        print(json.dumps({'error':str(e)},ensure_ascii=False),file=sys.stderr);sys.exit(1)
+
+if __name__=='__main__':main()

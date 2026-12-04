@@ -33,7 +33,7 @@ export default function SettingsPage() {
   const [extConnected, setExtConnected] = useState(false)
 
   useEffect(() => {
-    configApi.get().then(setCfg).catch(() => {})
+    configApi.get().then(data => setCfg({...data, ai_api_key: ''})).catch(e => setError(String(e)))
     fetch('/api/version').then(r => r.json()).then(d => setVersion(d.version)).catch(() => {})
     const checkExt = () => {
       extensionApi.status().then(s => setExtConnected(s.connected)).catch(() => setExtConnected(false))
@@ -47,7 +47,10 @@ export default function SettingsPage() {
     setSaved(false)
     setError('')
     try {
-      await configApi.update(cfg)
+      const values = {...cfg}
+      delete values.ai_key_configured
+      const result = await configApi.update(values)
+      setCfg({...result, ai_api_key: ''})
       setSaved(true)
       setTimeout(() => setSaved(false), 2000)
     } catch (e: unknown) {
@@ -98,7 +101,7 @@ export default function SettingsPage() {
             </ol>
           </div>
           {extConnected && (
-            <p className="text-green-600">✅ 扩展已连接，可以开始采集任务。</p>
+            <p className="text-green-600">扩展已连接；仍需验证招聘网站登录后才能采集。</p>
           )}
         </CardContent>
       </Card>
@@ -109,10 +112,12 @@ export default function SettingsPage() {
           <CardTitle className="text-base">AI 配置</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
+          <p className="text-sm text-muted-foreground">密钥：{cfg.ai_key_configured === 'true' ? '已配置' : '未配置'}。只写不读；留空保留现有密钥。</p>
           {configFields.map((f) => (
             <div key={f.key}>
-              <Label>{f.label}</Label>
+              <Label htmlFor={f.key}>{f.label}</Label>
               <Input
+                id={f.key}
                 type={f.type}
                 placeholder={f.placeholder}
                 value={cfg[f.key] || ''}
@@ -134,8 +139,9 @@ export default function SettingsPage() {
         <CardContent className="space-y-4">
           {speedFields.map((f) => (
             <div key={f.key}>
-              <Label>{f.label}</Label>
+              <Label htmlFor={f.key}>{f.label}</Label>
               <Input
+                id={f.key}
                 placeholder={f.placeholder}
                 value={cfg[f.key] || ''}
                 onChange={(e: ChangeEvent<HTMLInputElement>) => setCfg({ ...cfg, [f.key]: e.target.value })}

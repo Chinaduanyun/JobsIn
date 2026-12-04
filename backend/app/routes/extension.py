@@ -20,6 +20,8 @@ router = APIRouter()
 
 class HeartbeatReport(BaseModel):
     logged_in: bool
+    diagnostics: Optional[dict] = None
+    version: str = ''
 
 
 class ResultReport(BaseModel):
@@ -144,6 +146,10 @@ async def report_result(report: ResultReport):
 @router.post("/heartbeat")
 async def heartbeat(report: HeartbeatReport):
     extension_bridge.heartbeat(report.logged_in)
+    extension_bridge.extension_version = report.version[:32]
+    d = report.diagnostics or {}
+    logger.info('Session heartbeat: logged_in=%s probe=%s cookies=%s auth_names=%s value_present=%s', report.logged_in, str(d.get('version', 'legacy'))[:40], d.get('cookie_count'), [n for n in d.get('auth_cookie_names', []) if n in ('wt2','zp_at','token')], d.get('auth_value_present'))
+    logger.info('Cookie diagnostic: store=%s stores=%s boss_tabs=%s names=%s', str(d.get('store_id'))[:30], d.get('store_count'), d.get('boss_tab_count'), [str(n)[:60] for n in d.get('cookie_names', [])[:30]])
     return {"ok": True}
 
 

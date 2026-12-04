@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import {
   Sheet,
   SheetContent,
@@ -42,28 +42,24 @@ export default function JobDetailDrawer({ job, open, onClose }: Props) {
   const [loading, setLoading] = useState('')
   const [error, setError] = useState('')
 
-  // Load existing analysis when job changes or drawer opens
+  const generation = useRef(0)
   useEffect(() => {
+    const token = ++generation.current
+    setAnalysis(null)
+    setGreeting('')
+    setError('')
+    setLoading('')
     if (open && job) {
-      setError('')
-      setGreeting('')
-      loadAnalysis(job.id)
+      aiApi.getAnalysis(job.id).then(a => {
+        if (generation.current !== token) return
+        setAnalysis(a)
+        setGreeting(a.greeting_text || '')
+      }).catch(() => {
+        if (generation.current === token) setAnalysis(null)
+      })
     }
-    if (!open) {
-      setAnalysis(null)
-      setGreeting('')
-    }
+    return () => { generation.current++ }
   }, [open, job?.id])
-
-  const loadAnalysis = async (jobId: number) => {
-    try {
-      const a = await aiApi.getAnalysis(jobId)
-      setAnalysis(a)
-      if (a.greeting_text) setGreeting(a.greeting_text)
-    } catch {
-      setAnalysis(null)
-    }
-  }
 
   // Handle sheet close
   const handleOpenChange = (isOpen: boolean) => {
@@ -74,37 +70,40 @@ export default function JobDetailDrawer({ job, open, onClose }: Props) {
 
   const handleAnalyze = async () => {
     if (!job) return
+    const token = ++generation.current
     setLoading('analyze')
     setError('')
     try {
       const a = await aiApi.analyze(job.id)
-      setAnalysis(a)
+      if (token === generation.current) setAnalysis(a)
     } catch (e: any) {
-      setError(e.message || 'AI 分析失败')
+      if (token === generation.current) setError(e.message || 'AI 分析失败')
     }
-    setLoading('')
+    if (token === generation.current) setLoading('')
   }
 
   const handleGreeting = async () => {
     if (!job) return
+    const token = ++generation.current
     setLoading('greeting')
     setError('')
     try {
       const res = await aiApi.greeting(job.id)
-      setGreeting(res.greeting_text)
+      if (token === generation.current) setGreeting(res.greeting_text)
     } catch (e: any) {
-      setError(e.message || '文案生成失败')
+      if (token === generation.current) setError(e.message || '文案生成失败')
     }
-    setLoading('')
+    if (token === generation.current) setLoading('')
   }
 
   const handleApply = async () => {
+    const token = generation.current
     setError('')
     try {
       await navigator.clipboard.writeText(greeting)
-      setLoading('copied')
+      if (token === generation.current) setLoading('copied')
     } catch {
-      setError('复制失败，请选中文案手动复制')
+      if (token === generation.current) setError('复制失败，请选中文案手动复制')
     }
   }
 

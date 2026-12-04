@@ -35,6 +35,8 @@ class ExtensionBridge:
         self._last_result: float = 0
         self._security_check: bool = False
         self._logged_in: bool = False
+        self._auth_at: float = 0
+        self.extension_version: str = ''
         self._expired_commands: dict[str, float] = {}
         self._late_result_ids: deque[str] = deque(maxlen=LATE_RESULT_HISTORY_LIMIT)
 
@@ -50,11 +52,12 @@ class ExtensionBridge:
 
     @property
     def logged_in(self) -> bool:
-        return self.connected and self._logged_in
+        return self.connected and self._logged_in and time.time() - self._auth_at < EXTENSION_CONNECTED_GRACE
 
     def heartbeat(self, logged_in: bool) -> None:
         self._last_poll = time.time()
         self._logged_in = logged_in
+        self._auth_at = time.time()
 
     async def send_command(self, cmd_type: str, timeout: float = 30, **kwargs) -> dict:
         """发送命令给扩展，等待结果返回。"""
@@ -131,6 +134,7 @@ class ExtensionBridge:
         self._prune_expired_commands()
         return {
             "connected": self.connected,
+            "version": self.extension_version,
             "logged_in": self.logged_in,
             "last_poll": self._last_poll,
             "last_result": self._last_result,

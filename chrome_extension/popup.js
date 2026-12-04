@@ -17,6 +17,12 @@ const modeBadge = document.getElementById('modeBadge');
 const modeDesc = document.getElementById('modeDesc');
 const popupError = document.getElementById('popupError');
 
+document.title = `JobsIn 助手 v${chrome.runtime.getManifest().version}`;
+const versionLabel = document.createElement('div');
+versionLabel.textContent = `版本 ${chrome.runtime.getManifest().version}`;
+versionLabel.style.cssText = 'font-size:12px;color:#526158;padding:8px 0;text-align:center';
+document.body.appendChild(versionLabel);
+
 let currentMode = 'auto';
 
 const MODE_DESCS = {

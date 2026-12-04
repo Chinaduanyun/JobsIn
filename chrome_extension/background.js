@@ -175,12 +175,30 @@ async function pollCommand() {
 }
 
 async function reportSession() {
-  const cookies = await chrome.cookies.getAll({ domain: 'zhipin.com' });
+  // Query cookies applicable to the actual execution page, including parent-domain
+  // HttpOnly cookies. The manifest must grant the parent domain as well.
+  const stores = await chrome.cookies.getAllCookieStores();
+  const tabs = await chrome.tabs.query({ url: 'https://www.zhipin.com/*' });
+  const store = stores.find(s => tabs.some(t => s.tabIds.includes(t.id)));
+  const cookies = await chrome.cookies.getAll({ domain: 'zhipin.com', ...(store ? {storeId: store.id} : {}) });
   const loggedIn = cookies.some(c => ['wt2', 'zp_at', 'token'].includes(c.name) && c.value);
   await apiFetch('/api/extension/heartbeat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ logged_in: loggedIn }),
+    body: JSON.stringify({
+      logged_in: loggedIn,
+      version: chrome.runtime.getManifest().version,
+      diagnostics: {
+        version: chrome.runtime.getManifest().version,
+        store_id: store?.id || 'default',
+        store_count: stores.length,
+        boss_tab_count: tabs.length,
+        cookie_names: cookies.map(c => c.name).slice(0, 30),
+        cookie_count: cookies.length,
+        auth_cookie_names: cookies.filter(c => ['wt2', 'zp_at', 'token'].includes(c.name)).map(c => c.name),
+        auth_value_present: cookies.some(c => ['wt2', 'zp_at', 'token'].includes(c.name) && Boolean(c.value)),
+      },
+    }),
   });
 }
 

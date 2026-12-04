@@ -1,5 +1,7 @@
 # JobsIn
 
+新版本地工作台、CLI 与 MCP 使用说明见 [LOCAL-AGENT.md](LOCAL-AGENT.md)。正式首页已切换新版；`/preview` 保留早期设计草稿。
+
 JobsIn 是一个面向求职流程的 AI 工作台：帮你采集岗位、按简历匹配度排序、生成沟通文案，并通过 Chrome 扩展完成投递执行。
 
 > AI-powered job search, resume-based matching, and application workflow in one place.
@@ -57,7 +59,7 @@ JobsIn 是一个面向求职流程的 AI 工作台：帮你采集岗位、按简
 |------|-------|---------|-------|
 | 操作系统 | macOS 12+ | Windows 10/11 | Ubuntu 22.04+ |
 | Python | 3.10+ | 3.10+ | 3.10+ |
-| Node.js | 18+ | 18+ | 18+ |
+| Node.js | 20.19+（20.x）/ 22.12+ | 20.19+（20.x）/ 22.12+ | 20.19+（20.x）/ 22.12+ |
 | Chrome 浏览器 | ✅ 需安装 | ✅ 需安装 | ✅ 需安装 |
 | 磁盘 | 200MB+ | 200MB+ | 200MB+ |
 | 内存 | 2GB+ | 2GB+ | 2GB+ |
@@ -133,14 +135,14 @@ macOS / Linux:
 ```bash
 cd backend
 source venv/bin/activate
-uvicorn app.main:app --host 0.0.0.0 --port 27788
+uvicorn app.main:app --host 127.0.0.1 --port 27788
 ```
 
 Windows (PowerShell):
 ```powershell
 cd backend
 .\venv\Scripts\Activate.ps1
-uvicorn app.main:app --host 0.0.0.0 --port 27788
+uvicorn app.main:app --host 127.0.0.1 --port 27788
 ```
 
 **方式三：Shell 脚本（macOS / Linux）**
@@ -161,7 +163,7 @@ start.bat
 # 终端 1: 后端
 cd backend
 source venv/bin/activate  # Windows: .\venv\Scripts\Activate.ps1
-uvicorn app.main:app --reload --host 0.0.0.0 --port 27788
+uvicorn app.main:app --reload --host 127.0.0.1 --port 27788
 
 # 终端 2: 前端
 cd frontend

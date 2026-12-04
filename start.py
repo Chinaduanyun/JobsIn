@@ -57,6 +57,10 @@ def check_node():
         print("❌ 未找到 Node.js，请安装: https://nodejs.org/")
         sys.exit(1)
     result = subprocess.run(["node", "--version"], capture_output=True, text=True)
+    version = tuple(int(part) for part in result.stdout.strip().lstrip('v').split('.')[:3])
+    if not ((version[0] == 20 and version >= (20, 19, 0)) or version >= (22, 12, 0)):
+        print('需要 Node.js 20.19+（20.x）或 22.12+，建议安装当前 LTS')
+        sys.exit(1)
     print(f"✅ Node.js {result.stdout.strip()}")
 
 
@@ -85,11 +89,6 @@ def pip_install(packages_or_file, quiet=True):
 def install_backend_deps():
     """安装后端依赖"""
     req_file = BACKEND_DIR / "requirements.txt"
-    # 检查是否已安装
-    result = subprocess.run(
-        [str(VENV_PYTHON), "-c", "import fastapi"],
-        capture_output=True,
-    )
     print("📦 检查并安装后端依赖...")
     pip_install(req_file)
 
@@ -162,6 +161,8 @@ def main():
     parser.add_argument("--skip-build", action="store_true", help="跳过前端构建")
     parser.add_argument("--rebuild", action="store_true", help="强制重新构建前端")
     args = parser.parse_args()
+    if args.port != 27788:
+        parser.error('当前扩展连接固定使用 27788，请勿更改服务端口')
 
     print("=== JobsIn 启动 ===")
     print(f"系统: {platform.system()} {platform.machine()}")

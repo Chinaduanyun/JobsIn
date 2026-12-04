@@ -218,7 +218,7 @@ def _parse_analysis_json(text: str) -> dict:
     raise ValueError(f"无法解析 AI 返回的 JSON: {text[:200]}")
 
 
-async def analyze_job(job_id: int) -> JobAnalysis:
+async def analyze_job(job_id: int, before_save=None, persist=True) -> JobAnalysis:
     """分析岗位与简历的匹配度"""
     async with async_session() as session:
         job = await session.get(Job, job_id)
@@ -251,6 +251,8 @@ async def analyze_job(job_id: int) -> JobAnalysis:
         if not isinstance(parsed, dict):
             raise ValueError("AI 分析必须返回 JSON 对象")
         def score(value):
+            if isinstance(value, bool):
+                raise ValueError('AI 匹配分不能是布尔值')
             try:
                 number = float(value)
             except (TypeError, ValueError):
@@ -264,19 +266,25 @@ async def analyze_job(job_id: int) -> JobAnalysis:
             raise ValueError("AI 返回的分项评分格式无效")
         scores = {key: score(scores.get(key)) for key in ('skill', 'experience', 'education', 'salary')}
 
+        if not isinstance(parsed.get('suggestion'), str):
+            raise ValueError('AI 建议必须是文本')
         analysis = JobAnalysis(
             job_id=job.id,
             overall_score=overall,
             scores_json=json.dumps(scores, ensure_ascii=False),
             suggestion=parsed.get("suggestion", ""),
         )
+        if not persist:
+            return analysis
+        if before_save is not None:
+            await before_save()
         session.add(analysis)
         await session.commit()
         await session.refresh(analysis)
         return analysis
 
 
-async def generate_greeting(job_id: int) -> str:
+async def generate_greeting(job_id: int, before_save=None, persist=True) -> str:
     """为指定岗位生成打招呼文案"""
     async with async_session() as session:
         job = await session.get(Job, job_id)
@@ -315,6 +323,10 @@ async def generate_greeting(job_id: int) -> str:
             temperature=0.95,
         )
 
+        if not persist:
+            return greeting
+        if before_save is not None:
+            await before_save()
         # 保存到 analysis
         analysis.greeting_text = greeting
         session.add(analysis)
@@ -333,4 +345,10 @@ async def suggest_keywords(resume_id: int) -> list[dict]:
         prompt = KEYWORDS_PROMPT.format(resume=resume.content[:4000])
         raw = await _chat(prompt)
         parsed = _parse_analysis_json(raw)
-        return parsed.get("keywords", [])
+        if not isinstance(parsed, dict) or not isinstance(parsed.get('keywords'), list):
+            raise ValueError('AI 搜索建议格式错误，请重试')
+        keywords = parsed['keywords']
+        for item in keywords:
+            if not isinstance(item, dict) or any(not isinstance(item.get(k), str) or not item[k].strip() for k in ('keyword', 'reason', 'city')):
+                raise ValueError('AI 搜索建议字段不完整，请重试')
+        return keywords[:15]
