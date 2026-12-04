@@ -10,7 +10,8 @@ from urllib.parse import urlsplit
 
 from app.database import init_db
 from app.routes import jobs, tasks, resumes, ai, browser, config, applications, extension, workspace
-from app.services import work_queue
+from app.services import work_queue, discovery
+from app.routes import discovery as discovery_routes
 
 # 配置日志级别 — app 模块用 DEBUG
 logging.basicConfig(
@@ -24,10 +25,13 @@ logging.getLogger("app").setLevel(logging.DEBUG)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
+    # Interrupt discovery-owned pending work before the shared queue can claim it.
+    await discovery.start()
     await work_queue.start()
     try:
         yield
     finally:
+        await discovery.stop()
         await work_queue.stop()
 
 
@@ -60,6 +64,7 @@ async def local_origin_guard(request: Request, call_next):
 
 
 # API 路由
+app.include_router(discovery_routes.router, prefix='/api/discovery', tags=['discovery'])
 app.include_router(workspace.router, prefix='/api/workspace', tags=['workspace'])
 app.include_router(jobs.router, prefix="/api/jobs", tags=["jobs"])
 app.include_router(tasks.router, prefix="/api/tasks", tags=["tasks"])

@@ -94,7 +94,7 @@ class BaseScraper(ABC):
         try:
             async with async_session_factory() as session:
                 task = await session.get(CollectionTask, task_id)
-                if not task:
+                if not task or task.status in ('cancelled', 'paused'):
                     return
                 task.status = "running"
                 task.pages_scanned = 0
@@ -239,6 +239,8 @@ class BaseScraper(ABC):
                             break
 
                 for i, job_data in enumerate(pending_jobs):
+                    if task.target_new_jobs > 0 and collected >= task.target_new_jobs:
+                        break
                     if not self._running_tasks.get(task_id, False):
                         break
                     try:
@@ -257,6 +259,8 @@ class BaseScraper(ABC):
                     except Exception as e:
                         raise ExtensionTransportError(f'岗位详情提取失败: {e}') from e
 
+                    if not self._running_tasks.get(task_id, False):
+                        break
                     saved = await self._save_job(job_data, task_id)
                     if saved:
                         collected += 1

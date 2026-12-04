@@ -8,7 +8,7 @@ from app.database import get_session
 from app.models import Job, JobAnalysis, Resume, SystemConfig, now_shanghai
 from app.workspace_models import JobProgress, WorkTask
 from app.services.extension_bridge import extension_bridge
-from app.services import work_queue
+from app.services import work_queue, keyword_suggestions
 from app.services.job_screening import enrich
 
 router=APIRouter()
@@ -35,12 +35,26 @@ class ProfileUpdate(BaseModel):
     preferences: Preferences=Field(default_factory=Preferences)
 
 class ProgressUpdate(BaseModel):
-    stage: Literal['new','saved','contacted','interview','closed']
+    stage: Literal['new','saved','contacted','interview','closed'] | None = None
     note: str|None=Field(default=None,max_length=10000)
 
 class AIRequest(BaseModel):
     job_id: int
     force: bool=False
+
+class SuggestionRequest(BaseModel):
+    fingerprint: str = Field(min_length=64,max_length=64)
+
+@router.get('/profile/suggestions')
+async def suggestions(session:AsyncSession=Depends(get_session)):
+    try:return await keyword_suggestions.get_cached(session)
+    except ValueError as e:raise HTTPException(400,str(e))
+
+@router.post('/profile/suggestions')
+async def generate_suggestions(data:SuggestionRequest):
+    try:return await keyword_suggestions.generate(data.fingerprint)
+    except ValueError as e:raise HTTPException(400,str(e))
+    except Exception:raise HTTPException(502,'建议生成失败，请检查模型配置后重试；简历已经保存')
 
 @router.get('/profile')
 async def profile(session:AsyncSession=Depends(get_session)):
@@ -108,7 +122,7 @@ async def progress(job_id:int,data:ProgressUpdate,session:AsyncSession=Depends(g
     if not await session.get(Job,job_id):raise HTTPException(404,'岗位不存在')
     item=await session.get(JobProgress,job_id)
     if not item:item=JobProgress(job_id=job_id);session.add(item)
-    item.stage=data.stage;item.updated_at=now_shanghai()
+    if data.stage is not None:item.stage=data.stage;item.updated_at=now_shanghai()
     if data.note is not None:item.note=data.note
     await session.commit();return {'ok':True}
 

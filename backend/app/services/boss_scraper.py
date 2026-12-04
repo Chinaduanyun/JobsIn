@@ -188,7 +188,7 @@ class BossScraper(BaseScraper):
             detail["description"] = data["description"]
             logger.debug("[Boss] 详情提取到描述: %d 字符", len(detail["description"]))
 
-        for key in ("tags", "company_size", "company_industry"):
+        for key in ("tags", "company_size", "company_industry", "city", "experience", "education", "hr_name", "hr_title", "hr_active"):
             if data.get(key):
                 detail[key] = data[key]
 

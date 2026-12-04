@@ -2,6 +2,10 @@
 import asyncio
 import hashlib
 import json
+import logging
+from sqlalchemy.exc import SQLAlchemyError
+
+logger = logging.getLogger(__name__)
 from uuid import uuid4
 from sqlmodel import select
 from sqlalchemy import text, update
@@ -41,6 +45,7 @@ async def fingerprint(session, kind, job_id):
 
 async def enqueue(kind, job_id, force=False):
     async with _lock, async_session() as session:
+        await session.execute(text('BEGIN IMMEDIATE'))
         digest = await fingerprint(session, kind, job_id)
         candidates = (await session.execute(select(WorkTask).where(WorkTask.fingerprint == digest).order_by(WorkTask.created_at.desc()))).scalars().all()
         for task in candidates:
@@ -101,18 +106,85 @@ async def stop():
         try: await _worker
         except asyncio.CancelledError: pass
 
-async def run():
-    while True:
-        _wakeup.clear()
+async def claim():
         async with async_session() as session:
+            await session.execute(text('BEGIN IMMEDIATE'))
             task=(await session.execute(select(WorkTask).where(WorkTask.status=='pending').order_by(WorkTask.created_at).limit(1))).scalar_one_or_none()
             if task:
                 claimed=await session.execute(update(WorkTask).where(WorkTask.id==task.id,WorkTask.status=='pending').values(status='running',updated_at=now_shanghai()))
                 await session.commit()
                 if not claimed.rowcount:
-                    continue
-        if not task:
-            await _wakeup.wait();continue
+                    return None
+            return task
+
+
+async def concurrency():
+    async with async_session() as session:
+        cfg = await session.get(SystemConfig, 'ai_concurrency')
+        try:
+            return max(1, min(int(cfg.value), 20)) if cfg else 1
+        except (ValueError, TypeError):
+            return 1
+
+
+async def run():
+    # One dispatcher owns a bounded set of calls. Polling also observes config changes.
+    calls = set()
+    uncertain = set()
+    try:
+        while True:
+            _wakeup.clear()
+            for finished in list(calls):
+                if finished.done():
+                    calls.remove(finished)
+                    try:
+                        uncertain_id = finished.result()
+                        if uncertain_id: uncertain.add(uncertain_id)
+                    except Exception:
+                        logger.exception('Unexpected AI task failure; dispatcher retained')
+            try:
+                if uncertain:
+                    async with async_session() as session:
+                        await session.execute(text('BEGIN IMMEDIATE'))
+                        await session.execute(update(WorkTask).where(WorkTask.id.in_(uncertain), WorkTask.status=='running').values(status='interrupted', error='结果保存失败；未自动重试，请检查后重新发起。', updated_at=now_shanghai()))
+                        await session.commit()
+                    uncertain.clear()
+                limit = await concurrency()
+                while len(calls) < limit:
+                    task = await claim()
+                    if not task:
+                        break
+                    calls.add(asyncio.create_task(execute_safely(task)))
+            except SQLAlchemyError:
+                logger.exception('AI queue database unavailable; pending work retained')
+                await asyncio.sleep(1)
+            try:
+                await asyncio.wait_for(_wakeup.wait(), timeout=.1)
+            except asyncio.TimeoutError:
+                pass
+    finally:
+        for call in calls:
+            call.cancel()
+        await asyncio.gather(*calls, return_exceptions=True)
+        # Shutdown never silently replays calls whose outcome is unknown.
+        async with async_session() as session:
+            await session.execute(text('BEGIN IMMEDIATE'))
+            await session.execute(update(WorkTask).where(WorkTask.status=='running').values(
+                status='interrupted', error='服务停止；未自动重试。', updated_at=now_shanghai()))
+            await session.commit()
+
+
+async def execute_safely(task):
+    try:
+        await execute(task)
+    except Exception:
+        # Never replay a provider request whose publication failed.
+        logger.exception('AI task publication failed: %s', task.id)
+        return task.id
+    return None
+
+
+async def execute(task):
         result={};error='';status='completed'
         try:
             async with async_session() as session:

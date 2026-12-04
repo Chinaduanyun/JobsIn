@@ -5,7 +5,9 @@ import asyncio
 from fastapi import APIRouter, Depends, HTTPException
 from typing import Literal, Optional
 
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.services.discovery import active
 from sqlmodel import select
 from pydantic import BaseModel, Field
 
@@ -104,6 +106,9 @@ async def create_task(data: TaskCreate, session: AsyncSession = Depends(get_sess
 
 @router.post("/{task_id}/start")
 async def start_task(task_id: int, session: AsyncSession = Depends(get_session)):
+    await session.execute(text('BEGIN IMMEDIATE'))
+    if await active(session):
+        raise HTTPException(409, '发现任务正在使用采集浏览器')
     task = await session.get(CollectionTask, task_id)
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
@@ -129,6 +134,8 @@ async def start_task(task_id: int, session: AsyncSession = Depends(get_session))
         raise HTTPException(status_code=400, detail="请先登录 Boss 直聘")
 
     scraper = get_scraper(task.platform)
+    task.status = 'running'
+    await session.commit()
     asyncio.create_task(scraper.run_task(task_id))
     return {"message": "采集任务已启动", "task_id": task_id}
 
@@ -161,6 +168,9 @@ async def pause_task(task_id: int, session: AsyncSession = Depends(get_session))
 
 @router.post("/{task_id}/resume")
 async def resume_task(task_id: int, session: AsyncSession = Depends(get_session)):
+    await session.execute(text('BEGIN IMMEDIATE'))
+    if await active(session):
+        raise HTTPException(409, '发现任务正在使用采集浏览器')
     task = await session.get(CollectionTask, task_id)
     if not task:
         raise HTTPException(status_code=404, detail="任务不存在")
@@ -185,6 +195,8 @@ async def resume_task(task_id: int, session: AsyncSession = Depends(get_session)
         raise HTTPException(status_code=400, detail="请先登录 Boss 直聘")
 
     scraper = get_scraper(task.platform)
+    task.status = 'running'
+    await session.commit()
     asyncio.create_task(scraper.run_task(task_id))
     return {"message": "任务已恢复运行"}
 

@@ -244,6 +244,8 @@ async def analyze_job(job_id: int, before_save=None, persist=True) -> JobAnalysi
             resume=resume.content[:3000],
         )
 
+        prefs = await session.get(SystemConfig, 'workspace_preferences')
+        prompt += '\n求职偏好（未知信息不得推断为满足）：\n' + (prefs.value if prefs else '{}')
         if not job.description.strip():
             raise ValueError("岗位描述为空，请先在 Boss 岗位详情页重新采集")
         raw = await _chat(prompt)

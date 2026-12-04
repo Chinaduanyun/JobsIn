@@ -1270,7 +1270,7 @@ function readJobsSnapshot() {
     const titleLinkEl = card.querySelector('.job-name a, a.job-name, .job-title a');
     const titleSpanEl = card.querySelector('.job-name span:first-child, .job-name-text');
     const titleEl = titleLinkEl || titleSpanEl || card.querySelector('.job-name, .job-title');
-    const areaEl = card.querySelector('.job-area, .job-area-wrapper');
+    const areaEl = card.querySelector('.job-area, .job-area-wrapper, .job-info .area, .job-info .location');
 
     const salaryEl = card.querySelector('.salary');
     let salary = '';
@@ -1293,7 +1293,7 @@ function readJobsSnapshot() {
     const companySizeEl = card.querySelector('.company-tag-list li:last-child');
     const companyIndustryEl = card.querySelector('.company-tag-list li:first-child');
 
-    const linkEl = card.querySelector('a[href*="job_detail"], a[ka="search_list_jname"]');
+    const linkEl = card.matches('a[href*="job_detail"]') ? card : card.querySelector('a[href*="job_detail"], a[ka="search_list_jname"]');
     let url = '';
     if (linkEl) {
       url = linkEl.href;
@@ -1497,7 +1497,39 @@ function extractDetail() {
     company_industry: industryEl ? industryEl.textContent.trim() : '',
     salary,
     page_url: window.location.href,
+    ...extractDetailAttributes(),
   };
+}
+
+// Preserve explicit page text; never infer missing facts from position alone.
+function extractDetailAttributes() {
+  const text = selector => document.querySelector(selector)?.textContent?.trim() || '';
+  const tokens = Array.from(document.querySelectorAll('.job-primary-detail p, .job-primary-detail span, .info-primary .text, .job-banner .text')).map(el => el.textContent.trim()).filter(Boolean);
+  return {
+    city: text('.job-primary-detail .text-city, .job-area-wrapper .job-area, .job-banner .text-city, .job-banner .info-primary .city, .job-banner [class*="job-location"], .job-banner .job-area') || extractStructuredCity(),
+    experience: tokens.find(t => t.length < 24 && /经验不限|应届生|在校生|\d+[-–~至]\d+年|\d+年以上/.test(t)) || '',
+    education: tokens.find(t => t.length < 16 && /学历不限|初中|高中|中专|大专|本科|硕士|博士/.test(t)) || '',
+    hr_name: text('.boss-info-attr .name, .detail-figure-text .name, .boss-info .name'),
+    hr_title: text('.boss-info-attr .boss-title, .detail-figure-text .title, .boss-info .title'),
+    hr_active: text('.boss-online-tag, .boss-active-time'),
+  };
+}
+
+// Only use explicit job-location metadata, never search parameters or company HQ.
+function extractStructuredCity() {
+  for (const script of document.querySelectorAll('script[type="application/ld+json"]')) {
+    try {
+      const value = JSON.parse(script.textContent);
+      const nodes = Array.isArray(value) ? value : [value, ...(value['@graph'] || [])];
+      for (const node of nodes) {
+        if (node['@type'] !== 'JobPosting') continue;
+        const locations = Array.isArray(node.jobLocation) ? node.jobLocation : [node.jobLocation];
+        const cities = [...new Set(locations.map(loc => loc?.address?.addressLocality).filter(v => typeof v === 'string' && v.trim()).map(v => v.trim()))];
+        if (cities.length === 1) return cities[0];
+      }
+    } catch { /* Invalid structured data is not an observed city. */ }
+  }
+  return '';
 }
 
 // ── 陪伴模式：从详情页提取完整岗位数据 ──────────
@@ -1564,6 +1596,7 @@ function extractFullJob() {
         company_size,
         company_industry,
         tags,
+        ...extractDetailAttributes(),
       },
     };
   } catch (e) {

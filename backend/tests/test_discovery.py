@@ -1,0 +1,189 @@
+"""Discovery tests use temporary SQLite and fakes only: no browser/model calls."""
+import asyncio
+import json
+import unittest
+from unittest.mock import patch
+import test_workflow
+from app.models import Job, Resume, SystemConfig, CollectionTask, JobAnalysis
+from app.workspace_models import DiscoveryRun, WorkTask, JobProgress
+from app.services import discovery, work_queue
+from app.services.job_screening import enrich
+from app.routes.discovery import RunCreate
+from sqlmodel import select
+
+
+class DiscoveryTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        await test_workflow.WorkflowTests.asyncSetUp(self)
+        self.patches=[patch.object(discovery,'async_session',self.sessions),patch.object(work_queue,'async_session',self.sessions)]
+        for p in self.patches:p.start()
+        async with self.sessions() as s:
+            s.add_all([Resume(content='Python engineer'),SystemConfig(key='ai_api_key',value='fake-test'),
+                       SystemConfig(key='workspace_preferences',value=json.dumps({'keywords':'Python,API','city':'杭州','salary_min':15000}))])
+            await s.commit()
+
+    async def asyncTearDown(self):
+        for p in reversed(self.patches):p.stop()
+        await test_workflow.WorkflowTests.asyncTearDown(self)
+
+    async def make_run(self):
+        with patch.object(discovery.extension_bridge.__class__,'connected',property(lambda _:True)),patch.object(discovery.boss_browser.__class__,'logged_in',property(lambda _:True)):
+            return await discovery.create(RunCreate())
+
+    def test_normalization_and_screening(self):
+        job=Job(title='Python',company='x',salary='15-25K·14薪',city='杭州',description='支持远程办公')
+        info=enrich(job,{'city':'杭州','salary_min':20000,'remote_only':True})
+        self.assertEqual(info['structured']['salary_min'],15000)
+        self.assertEqual(info['structured']['salary_max'],25000)
+        self.assertEqual(info['structured']['months'],14)
+        self.assertEqual(info['screening']['status'],'review')
+        for salary in ['30-50万/年','500-800元/天','面议']:
+            job.salary=salary
+            self.assertIsNone(enrich(job,{})['structured']['salary_min'])
+        job.salary='1.5-2万/月';job.description='必须到岗'
+        self.assertEqual(enrich(job,{'remote_only':True})['screening']['status'],'excluded')
+        job.city='上海'
+        self.assertEqual(enrich(job,{'city':'杭州'})['screening']['status'],'excluded')
+        self.assertEqual(enrich(job,{'exclude_keywords':'Python'})['screening']['status'],'excluded')
+        job.city='';job.description='';job.salary='面议'
+        self.assertNotEqual(enrich(job,{'remote_only':True,'city':'杭州','salary_min':30000})['screening']['status'],'excluded')
+
+    async def test_prerequisites_quotas_concurrency_and_shapes(self):
+        response=await self.client.post('/api/discovery/runs',json={'max_pages':3})
+        self.assertEqual(response.status_code,422)
+        for payload in [{'keywords':['a','b','c','d']},{'target_new_jobs':21}]:
+            self.assertEqual((await self.client.post('/api/discovery/runs',json=payload)).status_code,422)
+        self.assertEqual((await self.client.post('/api/discovery/runs',json={})).status_code,400)
+        run=await self.make_run()
+        self.assertEqual(discovery.serialize(run)['keywords'],['Python','API'])
+        with self.assertRaisesRegex(ValueError,'运行中'):await self.make_run()
+        response=await self.client.get('/api/discovery/runs')
+        obj=response.json()['items'][0]
+        for key in ['id','status','error','keywords','collected','queued','completed','failed','excluded','created_at']:self.assertIn(key,obj)
+        async with self.sessions() as s:
+            task=CollectionTask(keyword='x');s.add(task);await s.commit();await s.refresh(task)
+        self.assertEqual((await self.client.post(f'/api/tasks/{task.id}/start')).status_code,409)
+        self.assertEqual((await self.client.post(f'/api/discovery/runs/{run.id}/cancel')).json()['status'],'cancelled')
+
+    async def test_ownership_no_retry_screening_and_terminal_counts(self):
+        run=await self.make_run()
+        async with self.sessions() as s:
+            jobs=[Job(title='Python',company='x',description='details',city='杭州',salary='20-30K') for _ in range(6)]
+            s.add_all(jobs);await s.commit()
+            for j in jobs:await s.refresh(j)
+            s.add(JobProgress(job_id=jobs[3].id,stage='contacted'))
+            jobs[4].city='上海';jobs[5].description=''
+            await s.commit()
+        reused=await work_queue.enqueue('analyze',jobs[0].id)
+        failed=await work_queue.enqueue('analyze',jobs[1].id)
+        async with self.sessions() as s:
+            t=await s.get(WorkTask,failed.id);t.status='failed';await s.commit()
+        await discovery.queue_jobs(run.id,[j.id for j in jobs])
+        async with self.sessions() as s:
+            r=await s.get(DiscoveryRun,run.id)
+            self.assertEqual(len(json.loads(r.work_ids)),2)
+            self.assertEqual(len(json.loads(r.owned_work_ids)),1)
+            owned=json.loads(r.owned_work_ids)[0]
+            self.assertEqual(json.loads(r.excluded_ids),[jobs[4].id])
+            r.status='analyzing';await s.commit()
+        self.assertEqual((await discovery.refresh(run.id)).status,'analyzing')
+        await discovery.cancel(run.id)
+        async with self.sessions() as s:
+            self.assertEqual((await s.get(WorkTask,reused.id)).status,'pending')
+            self.assertEqual((await s.get(WorkTask,owned)).status,'cancelled')
+        self.assertEqual(discovery.serialize(await discovery.refresh(run.id))['failed'],1)
+
+    async def test_preference_fingerprint_and_exact_analysis_binding(self):
+        async with self.sessions() as s:
+            job=Job(title='Python',company='x',description='details',city='杭州',salary='20-30K')
+            s.add(job);await s.commit();await s.refresh(job)
+            a=JobAnalysis(job_id=job.id,overall_score=.9);s.add(a);await s.commit();await s.refresh(a)
+            digest=await work_queue.fingerprint(s,'analyze',job.id)
+            task=WorkTask(id='associated',kind='analyze',job_id=job.id,fingerprint=digest,status='completed',result_json=json.dumps({'id':a.id}))
+            s.add(task);await s.commit()
+        response=await self.client.get('/api/discovery/opportunities')
+        self.assertEqual(response.json()['total'],1)
+        self.assertEqual(response.json()['items'][0]['analysis_freshness'],'current')
+        async with self.sessions() as s:
+            prefs=await s.get(SystemConfig,'workspace_preferences');prefs.value='{"city":"上海"}';await s.commit()
+            self.assertNotEqual(digest,await work_queue.fingerprint(s,'analyze',job.id))
+        self.assertEqual((await self.client.get('/api/discovery/opportunities')).json()['total'],0)
+        async with self.sessions() as s:
+            prefs=await s.get(SystemConfig,'workspace_preferences');prefs.value='{}'
+            task=await s.get(WorkTask,'associated');task.fingerprint=await work_queue.fingerprint(s,'analyze',job.id)
+            a=JobAnalysis(job_id=job.id,overall_score=.95);s.add(a);await s.commit()
+        self.assertEqual((await self.client.get('/api/discovery/opportunities')).json()['total'],0)
+
+    async def test_supplement_cap_retry_and_preserved_detail(self):
+        run=await self.make_run()
+        async with self.sessions() as s:
+            jobs=[Job(title='Python',company='x',city='杭州',url=f'https://example.test/{i}') for i in range(12)]
+            s.add_all(jobs);await s.commit()
+            for j in jobs:await s.refresh(j)
+        from unittest.mock import AsyncMock
+        scraper=type('Fake',(),{})()
+        scraper.fetch_detail=AsyncMock(return_value={'description':'complete','city':'杭州','experience':'3年','hr_name':'HR'})
+        with patch.object(discovery,'get_scraper',return_value=scraper):
+            await discovery.supplement(run.id,[j.id for j in jobs])
+        self.assertEqual(scraper.fetch_detail.await_count,10)
+        r=await discovery.refresh(run.id)
+        self.assertEqual(discovery.serialize(r)['detail_visits'],10)
+        async with self.sessions() as s:
+            self.assertEqual((await s.get(Job,jobs[0].id)).experience,'3年')
+            self.assertEqual((await s.get(Job,jobs[-1].id)).description,'')
+        scraper.fetch_detail=AsyncMock(return_value={})
+        with patch.object(discovery,'get_scraper',return_value=scraper):
+            self.assertFalse(await discovery.supplement(run.id,[jobs[-1].id]))
+        async with self.sessions() as s:
+            self.assertEqual((await s.get(Job,jobs[-1].id)).description,'')
+            self.assertIn('下次明确发起', (await s.get(DiscoveryRun,run.id)).error)
+
+    async def test_restart_interrupts_without_replay(self):
+        run=await self.make_run()
+        async with self.sessions() as s:
+            job=Job(title='Python',company='x',description='details');s.add(job);await s.commit();await s.refresh(job)
+        await discovery.queue_jobs(run.id,[job.id])
+        await discovery.start()
+        try:
+            async with self.sessions() as s:
+                r=await s.get(DiscoveryRun,run.id)
+                self.assertEqual(r.status,'interrupted')
+                task=await s.get(WorkTask,json.loads(r.owned_work_ids)[0])
+                self.assertEqual(task.status,'cancelled')
+        finally:await discovery.stop()
+
+    async def test_sequential_collections_total_budget_and_wait_for_ai(self):
+        run=await self.make_run()
+        class Scraper:
+            def resolve_city_code(self,city):return 'test'
+            async def run_task(inner,task_id):
+                async with self.sessions() as s:
+                    t=await s.get(CollectionTask,task_id)
+                    self.assertLessEqual(t.max_pages,2)
+                    self.assertEqual(t.target_new_jobs,20)
+                    for i in range(20):s.add(Job(title='Python',company='x',city='杭州',salary='20-30K',description='details',task_id=t.id))
+                    t.status='completed';await s.commit()
+            async def cancel_task(inner,ident):pass
+        with patch.object(discovery,'get_scraper',return_value=Scraper()):
+            runner=asyncio.create_task(discovery.execute(run.id))
+            try:
+                for _ in range(200):
+                    await asyncio.sleep(.01)
+                    async with self.sessions() as s:
+                        r=await s.get(DiscoveryRun,run.id)
+                        if r.status=='analyzing':break
+                self.assertEqual(r.status,'analyzing')
+                self.assertEqual(len(json.loads(r.collection_ids)),1)
+                self.assertEqual(len(json.loads(r.work_ids)),20)
+                async with self.sessions() as s:
+                    for t in (await s.execute(select(WorkTask))).scalars():t.status='completed'
+                    await s.commit()
+                await asyncio.wait_for(runner,2)
+                r=await discovery.refresh(run.id)
+                self.assertEqual(r.status,'completed')
+                self.assertEqual(discovery.serialize(r)['completed'],20)
+            finally:
+                if not runner.done():
+                    runner.cancel()
+                    try:await runner
+                    except asyncio.CancelledError:pass
