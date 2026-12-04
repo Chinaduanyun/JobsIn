@@ -4,7 +4,7 @@ import {workspaceRequest,stages,activeTask,type Stage,type WorkspaceJob,type Wor
 import JobFacts, {ScoreBreakdown} from '@/components/JobFacts'
 import type {Opportunity} from '@/lib/discovery'
 import {facts,displayTime} from '@/lib/display'
-import {ExistingBossChat} from '@/components/ExistingBossChat'
+import JobGreetingSend from '@/components/JobGreetingSend'
 import './job-actions.css'
 
 export default function WorkspacePage({pipeline=false}:{pipeline?:boolean}){
@@ -80,7 +80,7 @@ function JobPanel({id,seed,close,updated}:{id:number;seed?:WorkspaceJob;close:()
     await workspaceRequest('/jobs/'+id,{method:'PATCH',body:JSON.stringify(patch)})
     if(alive.current){setJob({...job,...patch});setNotice('已保存');updated()}
    }
-   if(alive.current)setAction(null)
+   if(alive.current&&action!=='greeting')setAction(null)
   }catch(e){if(alive.current)setError(String(e))}finally{if(alive.current)setSaving(false)}
  }
  return <section className="surface job-detail" aria-label="岗位详情">
@@ -101,15 +101,15 @@ function JobPanel({id,seed,close,updated}:{id:number;seed?:WorkspaceJob;close:()
    <hr/><section className="draft-section"><h3>沟通草稿</h3><p className="muted">点击顶部“准备沟通”生成，在这里编辑后复制。</p><textarea aria-label="沟通草稿" ref={draftBox} rows={7} value={draft} onChange={e=>setDraft(e.target.value)} placeholder="尚未生成草稿"/><button disabled={!draft} onClick={async()=>{try{await navigator.clipboard.writeText(draft);setNotice('草稿已复制')}catch{setError('复制失败，请选择文本手动复制。')}}}>复制草稿</button></section>
   </>}
   <dialog ref={dialog} className="job-action-dialog" onCancel={e=>{if(saving)e.preventDefault();else setAction(null)}} onClose={()=>setAction(null)}>
-   <form onSubmit={e=>{e.preventDefault();void confirm()}}>
+   <form onSubmit={e=>{e.preventDefault();if(action!=='greeting')void confirm()}}>
     <div className="dialog-heading"><h2>{action?labels[action]:''}</h2><button type="button" aria-label="关闭弹窗" disabled={saving} onClick={()=>setAction(null)}>×</button></div>
     <p className="muted">{job?.title}</p>
     {action==='analyze'&&<p>{analysis?(job?.analysis_freshness==='current'?'已有当前档案的分析结果，再次分析将重新调用模型。':'已有分析已过期，将按最新档案重新分析。'):'将根据已保存的简历与偏好分析这个岗位。'}</p>}
-    {action==='greeting'&&<><h3>准备草稿</h3><p>{draft?'已有草稿；生成新内容将覆盖当前编辑区。':'根据当前分析生成可编辑的沟通文案，不自动发送。'}</p>{job?.analysis_freshness!=='current'&&<p className="feedback">请先完成当前档案的岗位分析，再生成草稿。</p>}{job?.platform==='boss'&&<ExistingBossChat key={id} jobId={id} disabled={saving}/>}</>}
+    {action==='greeting'&&job&&<><p>{facts(job.company,job.hr_name)}</p><label>发给招聘者的草稿<textarea rows={6} maxLength={1500} value={draft} onChange={e=>setDraft(e.target.value)} disabled={busy} placeholder="写一句开场白，或根据岗位分析生成草稿"/></label><button type="button" disabled={busy||job.analysis_freshness!=='current'} onClick={()=>void confirm()}>{busy?'处理中…':draft?'重新生成草稿':'生成草稿'}</button>{job.analysis_freshness!=='current'&&<p className="muted">可以手写开场白；使用 AI 生成需要先分析岗位。</p>}{job.platform==='boss'&&<JobGreetingSend key={id} id={id} url={job.url} text={draft} disabled={busy} onSending={setSaving} recruiter={job.hr_name}/>}</>}
     {action==='note'&&<label>备注<textarea autoFocus rows={5} value={note} onChange={e=>setNote(e.target.value)} /></label>}
     {action==='stage'&&<label>求职阶段<select value={nextStage} onChange={e=>setNextStage(e.target.value as Stage)}>{Object.entries(stages).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>}
     {error&&<p className="feedback error" role="alert">{error}</p>}
-    <div className="dialog-footer"><button type="button" disabled={saving} onClick={()=>setAction(null)}>取消</button><button className="primary-button" disabled={saving||(action==='greeting'&&job?.analysis_freshness!=='current')}>{saving?'处理中…':action==='analyze'?'确认分析':action==='greeting'?'生成草稿':'保存'}</button></div>
+    <div className="dialog-footer"><button type="button" disabled={saving} onClick={()=>setAction(null)}>取消</button>{action!=='greeting'&&<button className="primary-button" disabled={saving}>{saving?'处理中…':action==='analyze'?'确认分析':'保存'}</button>}</div>
    </form>
   </dialog>
  </section>
