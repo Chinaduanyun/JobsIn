@@ -169,6 +169,19 @@
   }
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (sender.id !== chrome.runtime.id || sender.tab || window.top !== window) return;
+    if (message.action === 'bound_chat_structure') {
+      // Fixed read-only inventory. Never return text, URLs, attribute values or input contents.
+      const shapes = new Map();
+      for (const el of Array.from(document.querySelectorAll('body *')).slice(0, 10000)) {
+        const classes = Array.from(el.classList).filter(c => /^[a-z][a-z-]{1,48}$/i.test(c));
+        if (!classes.some(c => /chat|geek|friend|contact|message|bubble|conversation|send|input|unread|user-list|user-item/i.test(c))) continue;
+        const attrs = el.getAttributeNames().filter(n => /^(?:data-[a-z][a-z-]{0,40}|contenteditable|role|disabled)$/.test(n)).slice(0, 12);
+        const key = `${el.localName}.${classes.slice(0, 5).join('.')}[${attrs.join(',')}]`;
+        if (shapes.has(key) || shapes.size < 180) shapes.set(key, (shapes.get(key) || 0) + 1);
+      }
+      reply({success:true,data:{listMarkers:document.querySelectorAll('[data-chat-list]').length,rowMarkers:document.querySelectorAll('[data-chat-row]').length,frames:document.querySelectorAll('iframe').length,shapes:Object.fromEntries(shapes)}});
+      return;
+    }
     if (message.action === 'bound_chat_inbox_list') {
       try { reply({success: true, data: {document_id: documentId, url: location.href, items: listRows().map(({item}) => item)}}); }
       catch (error) { reply({success: false, error: error.message}); }

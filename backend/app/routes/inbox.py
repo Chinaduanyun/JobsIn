@@ -65,6 +65,12 @@ async def list_inbox():
         return [summary(row) for row in rows]
 
 
+@router.post('/inbox/inspect-structure')
+async def inspect_structure():
+    async with chat._lock:
+        return await chat.browser_command('bound_chat_structure')
+
+
 @router.post('/inbox/sync')
 async def sync():
     async with chat._lock:

@@ -252,6 +252,7 @@ async function executeCommand(cmd) {
       case 'navigate_and_extract_detail':
         result = await handleExtractDetail(cmd);
         break;
+      case 'bound_chat_structure':
       case 'bound_chat_inbox_list':
       case 'bound_chat_inbox_open':
       case 'bound_chat_snapshot':
