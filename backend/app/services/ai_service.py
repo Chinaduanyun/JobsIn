@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 
 import httpx
 from sqlmodel import select
@@ -186,7 +187,13 @@ async def _chat(
         resp = await client.post(url, json=body, headers=headers)
         resp.raise_for_status()
         data = resp.json()
-        return data["choices"][0]["message"]["content"].strip()
+        try:
+            content = data["choices"][0]["message"]["content"]
+        except (KeyError, IndexError, TypeError):
+            raise ValueError("AI 接口返回格式无效，请检查模型和 API 地址")
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("AI 返回内容为空，请重试或检查模型配置")
+        return content.strip()
 
 
 def _parse_analysis_json(text: str) -> dict:
@@ -237,13 +244,30 @@ async def analyze_job(job_id: int) -> JobAnalysis:
             resume=resume.content[:3000],
         )
 
+        if not job.description.strip():
+            raise ValueError("岗位描述为空，请先在 Boss 岗位详情页重新采集")
         raw = await _chat(prompt)
         parsed = _parse_analysis_json(raw)
+        if not isinstance(parsed, dict):
+            raise ValueError("AI 分析必须返回 JSON 对象")
+        def score(value):
+            try:
+                number = float(value)
+            except (TypeError, ValueError):
+                raise ValueError("AI 返回了无效匹配分，请重试")
+            if not math.isfinite(number) or not 0 <= number <= 1:
+                raise ValueError("AI 匹配分必须在 0 到 1 之间，请重试")
+            return number
+        overall = score(parsed.get('overall_score'))
+        scores = parsed.get('scores')
+        if not isinstance(scores, dict):
+            raise ValueError("AI 返回的分项评分格式无效")
+        scores = {key: score(scores.get(key)) for key in ('skill', 'experience', 'education', 'salary')}
 
         analysis = JobAnalysis(
             job_id=job.id,
-            overall_score=float(parsed.get("overall_score", 0)),
-            scores_json=json.dumps(parsed.get("scores", {}), ensure_ascii=False),
+            overall_score=overall,
+            scores_json=json.dumps(scores, ensure_ascii=False),
             suggestion=parsed.get("suggestion", ""),
         )
         session.add(analysis)

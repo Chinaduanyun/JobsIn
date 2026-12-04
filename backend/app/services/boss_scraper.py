@@ -80,8 +80,7 @@ class BossScraper(BaseScraper):
                 raise ExtensionTransportError("安全验证触发，请在 Chrome 中完成验证后重试")
             if result.get("transport_error"):
                 raise ExtensionTransportError(f"扩展命令通道异常: {error}")
-            logger.error("[Boss] 采集失败: %s", error)
-            return []
+            raise ExtensionTransportError(f"岗位提取失败，请检查登录和页面状态: {error}")
 
         data = result.get("data", {})
         jobs_raw = data.get("jobs", [])
@@ -90,7 +89,7 @@ class BossScraper(BaseScraper):
             if data.get("empty"):
                 logger.info("[Boss] 第 %d 页无搜索结果: %s", page, data.get("message", ""))
             else:
-                logger.warning("[Boss] 第 %d 页未提取到岗位: %s", page, data.get("message", ""))
+                raise ExtensionTransportError("未识别到岗位列表，不能判定为搜索结果为空")
             return []
 
         logger.info("[Boss] 第 %d 页提取到 %d 个岗位 (初始=%d, 过程最大=%d, 最终=%d, 新加载=%d, 确认增量=%s, 卡片总数=%d, 已滚动=%s, 找到滚动容器=%s, 滚动节点=%s, 来源=%s, 深度=%s, 探测可滚=%s, 滚动位移=%s, 高度增量=%s, 候选=%s)",

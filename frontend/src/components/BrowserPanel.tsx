@@ -113,8 +113,8 @@ export default function BrowserPanel() {
           <div className="rounded-lg border p-3 space-y-2">
             <p className="text-sm font-medium">登录 Boss 直聘</p>
             <p className="text-xs text-muted-foreground">
-              打开 Chrome 完成登录后，系统会导出 cookies 用于 HTTP 采集。
-              不使用浏览器自动化，不会被网站检测。
+              请在安装 JobsIn 助手扩展的同一个 Chrome 中登录。
+              扩展在该浏览器中采集岗位，无需导出 Cookies 或关闭窗口。
             </p>
             <Button onClick={handleOpenLogin} disabled={loading === 'login'}>
               {loading === 'login' ? (
@@ -138,7 +138,7 @@ export default function BrowserPanel() {
                 <li>登录成功后，点击下方「我已登录」按钮</li>
               </ol>
               <p className="text-xs text-muted-foreground mt-2">
-                💡 点击后 Chrome 会关闭，系统自动导出 cookies
+                登录状态由扩展自动同步，确认时不会关闭 Chrome。
               </p>
               <div className="mt-3 flex gap-2">
                 <Button onClick={handleConfirmLogin} disabled={loading === 'confirm'}>
@@ -162,7 +162,7 @@ export default function BrowserPanel() {
           <div className="rounded-lg border border-green-200 bg-green-50 p-3 space-y-2">
             <p className="text-sm font-medium text-green-700">✅ 已登录，可以开始采集</p>
             <p className="text-xs text-muted-foreground">
-              采集使用纯 HTTP 请求（不启动浏览器），直接调用 Boss 直聘 API 获取数据。
+              采集通过当前 Chrome 中的扩展读取实际岗位页面，请保持扩展启用。
             </p>
             <div className="flex gap-2">
               <Button variant="outline" size="sm" onClick={handleRefreshCookies} disabled={loading === 'refresh'}>
@@ -171,7 +171,7 @@ export default function BrowserPanel() {
                 ) : (
                   <RefreshCw className="h-4 w-4 mr-1" />
                 )}
-                刷新 Cookies
+                刷新登录状态
               </Button>
               <Button variant="outline" size="sm" onClick={handleOpenLogin} disabled={loading === 'login'}>
                 <LogIn className="h-4 w-4 mr-1" />
@@ -184,7 +184,7 @@ export default function BrowserPanel() {
         {/* 持久化提示 */}
         {status.logged_in && (
           <p className="text-xs text-muted-foreground">
-            💡 Cookies 已保存，重启程序后无需重新登录。如果采集出现 403 错误，请刷新 Cookies 或重新登录。
+            登录态由 Chrome 保存。遇到登录过期或安全验证时，请在浏览器中处理后再继续。
           </p>
         )}
       </CardContent>

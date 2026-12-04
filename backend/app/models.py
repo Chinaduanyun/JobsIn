@@ -1,12 +1,15 @@
 from datetime import datetime, timezone, timedelta
 from typing import Optional
 from sqlmodel import SQLModel, Field
+from sqlalchemy import DateTime
 
 # 上海时区 UTC+8
 SHANGHAI_TZ = timezone(timedelta(hours=8))
 
 
 def now_shanghai() -> datetime:
+    # Existing SQLite timestamps are Shanghai wall time. Keep that contract
+    # explicit rather than reinterpreting historical rows as UTC on upgrades.
     return datetime.now(SHANGHAI_TZ).replace(tzinfo=None)
 
 
@@ -32,7 +35,7 @@ class Job(SQLModel, table=True):
     company_industry: str = ""
     tags: str = ""  # 逗号分隔
     task_id: Optional[int] = Field(default=None, foreign_key="collection_tasks.id")
-    collected_at: datetime = Field(default_factory=now_shanghai)
+    collected_at: datetime = Field(default_factory=now_shanghai, sa_type=DateTime(timezone=False))
 
 
 # ── AI 分析 ──────────────────────────────────────────────────────────────
@@ -46,7 +49,7 @@ class JobAnalysis(SQLModel, table=True):
     scores_json: str = "{}"  # {"skill": 0.8, "salary": 0.6, ...}
     suggestion: str = ""  # AI 的简历优化建议
     greeting_text: str = ""  # AI 生成的沟通文案
-    created_at: datetime = Field(default_factory=now_shanghai)
+    created_at: datetime = Field(default_factory=now_shanghai, sa_type=DateTime(timezone=False))
 
 
 # ── 投递批次 ──────────────────────────────────────
@@ -59,7 +62,7 @@ class ApplicationBatch(SQLModel, table=True):
     total: int = 0
     completed: int = 0
     failed: int = 0
-    created_at: datetime = Field(default_factory=now_shanghai)
+    created_at: datetime = Field(default_factory=now_shanghai, sa_type=DateTime(timezone=False))
 
 
 # ── 投递记录 ─────────────────────────────────────────────────────────────
@@ -72,8 +75,8 @@ class Application(SQLModel, table=True):
     batch_id: Optional[int] = Field(default=None, foreign_key="application_batches.id", index=True)
     greeting_text: str = ""
     status: str = "pending"  # pending / sending / sent / failed / paused
-    applied_at: Optional[datetime] = None
-    created_at: datetime = Field(default_factory=now_shanghai)
+    applied_at: Optional[datetime] = Field(default=None, sa_type=DateTime(timezone=False))
+    created_at: datetime = Field(default_factory=now_shanghai, sa_type=DateTime(timezone=False))
 
 
 # ── 简历 ─────────────────────────────────────────────────────────────────
@@ -85,7 +88,7 @@ class Resume(SQLModel, table=True):
     name: str = "默认简历"
     content: str = ""  # Markdown
     is_active: bool = Field(default=True)
-    updated_at: datetime = Field(default_factory=now_shanghai)
+    updated_at: datetime = Field(default_factory=now_shanghai, sa_type=DateTime(timezone=False))
 
 
 # ── 采集任务 ─────────────────────────────────────────────────────────────
@@ -113,7 +116,7 @@ class CollectionTask(SQLModel, table=True):
     max_pages: int = 5
     target_new_jobs: int = 0
     stop_after_stale_pages: int = 2
-    created_at: datetime = Field(default_factory=now_shanghai)
+    created_at: datetime = Field(default_factory=now_shanghai, sa_type=DateTime(timezone=False))
 
 
 # ── 系统配置 ─────────────────────────────────────────────────────────────

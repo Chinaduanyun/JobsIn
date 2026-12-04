@@ -4,6 +4,17 @@ JobsIn 是一个面向求职流程的 AI 工作台：帮你采集岗位、按简
 
 > AI-powered job search, resume-based matching, and application workflow in one place.
 
+## 当前版本运行边界（2026-12 更新）
+
+- 采集、登录统一使用**安装 JobsIn 助手扩展的同一个 Chrome Profile**。无需导出 Cookie，点击确认登录不会关闭 Chrome。
+- 当前只开放 Boss直聘，其他平台尚未实现。
+- 支持简历保存、岗位采集、AI 匹配、推荐排序、生成和编辑文案。
+- **自动发送/批量投递暂未开放**：旧实现不能可靠核对收件人和发送回执。请复制文案，在原始岗位页核对后手动发送；手动发送不会自动计入本工具的已投递统计。
+- 首次运行需要自行安装扩展、登录 Boss、填写真实简历及 OpenAI 兼容接口配置。未完成这些步骤不能视为完整流程验收通过。
+- 后端默认只监听 `127.0.0.1:27788`，请勿将无鉴权接口暴露公网。
+
+本地回归：`./.venv/bin/python -m unittest discover -s backend/tests -v`；前端校验：`cd frontend && npm run build`。AI 回归使用模拟响应，不代表真实模型调用已验收。
+
 ## 为什么值得用
 
 - 🔍 **更快发现岗位**：集中采集岗位信息，减少重复搜索与手动翻页
@@ -24,7 +35,7 @@ JobsIn 是一个面向求职流程的 AI 工作台：帮你采集岗位、按简
 - AI 多维度岗位匹配评分（技能 / 经验 / 学历 / 薪资）
 - AI 根据岗位 JD + 简历生成个性化沟通文案
 - Web 界面：岗位浏览、AI 推荐排序、采集任务管理、投递状态追踪
-- 一键投递 / 批量投递：通过 Chrome Extension 自动化执行
+- 投递准备：生成、编辑并复制文案，打开原始岗位后手动发送
 - 使用系统 Chrome + 独立 Profile，登录态持久保存
 
 ## 技术栈
@@ -189,10 +200,10 @@ xattr -dr com.apple.quarantine .
 
 1. **打开 Web 界面** → 浏览器访问 `http://localhost:27788`
 2. **登录 Boss直聘**:
-   - 在设置页点击「打开登录页」→ 系统会用 Chrome 打开 Boss直聘登录页
-   - 手动完成扫码/手机登录
-   - 回到 Web 界面点击「确认登录」
-   - 登录状态会保存在 Chrome Profile 中，下次启动无需重新登录
+   - 先确保安装扩展的 Chrome 保持打开，设置页显示扩展已连接
+   - 在设置页点击「打开登录页」→ 扩展在同一个 Chrome 中打开 Boss 登录页
+   - 手动完成扫码/手机登录；回到工作台确认登录，不会关闭 Chrome
+   - 登录状态保存在该 Chrome Profile 中；失效时请重新登录
 3. **配置 AI**（设置页 → AI 配置）:
    - API Key: 你的 AI 服务密钥
    - Base URL: API 地址
@@ -210,7 +221,7 @@ xattr -dr com.apple.quarantine .
 3. **AI 分析** → 岗位详情「AI 分析」→ 查看匹配评分和建议
 4. **AI 推荐** → 侧栏「AI 推荐」→ 按匹配分排序，可隐藏已投递岗位
 5. **生成文案** → 岗位详情「投递」→ 生成/编辑沟通文案
-6. **投递** → 确认投递 → Chrome Extension 自动发送
+6. **投递准备** → 复制文案 → 打开原始岗位 → 核对招聘者后手动发送
 
 ---
 
@@ -334,5 +345,5 @@ xattr -dr com.apple.quarantine .
 - 各招聘平台均有反爬检测，采集频率不要太高（已内置随机延迟）
 - 每日投递有上限（默认100，可在设置中调整）
 - 数据存储在 `backend/data/` 目录下（SQLite 数据库 + 登录 Cookie）
-- Chrome Profile 存储在 `backend/data/chrome_profile/`，登录状态跨会话保持
+- 登录状态保存在安装扩展的 Chrome Profile 中，不再使用 `backend/data/chrome_profile/` 或旧 Cookie 导出文件
 - 支持 macOS / Windows / Linux 三平台运行

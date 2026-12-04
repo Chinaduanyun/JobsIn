@@ -9,6 +9,7 @@ import { config as configApi, extension as extensionApi } from '@/lib/api'
 import type { SystemConfig } from '@/types'
 import { Save, Info, Puzzle, CheckCircle, XCircle } from 'lucide-react'
 import BrowserPanel from '@/components/BrowserPanel'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 
 const configFields = [
   { key: 'ai_api_key', label: 'AI API Key', type: 'password', placeholder: 'sk-...' },
@@ -27,6 +28,7 @@ const speedFields = [
 export default function SettingsPage() {
   const [cfg, setCfg] = useState<SystemConfig>({})
   const [saved, setSaved] = useState(false)
+  const [error, setError] = useState('')
   const [version, setVersion] = useState('')
   const [extConnected, setExtConnected] = useState(false)
 
@@ -42,9 +44,15 @@ export default function SettingsPage() {
   }, [])
 
   const handleSave = async () => {
-    await configApi.update(cfg)
-    setSaved(true)
-    setTimeout(() => setSaved(false), 2000)
+    setSaved(false)
+    setError('')
+    try {
+      await configApi.update(cfg)
+      setSaved(true)
+      setTimeout(() => setSaved(false), 2000)
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : '保存失败，请重试')
+    }
   }
 
   return (
@@ -59,6 +67,7 @@ export default function SettingsPage() {
         )}
       </div>
 
+      {error && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
       {/* Browser panel */}
       <BrowserPanel />
 
@@ -76,7 +85,7 @@ export default function SettingsPage() {
         </CardHeader>
         <CardContent className="space-y-3 text-sm">
           <p className="text-muted-foreground">
-            JobsIn 使用 Chrome 扩展在真实浏览器中采集岗位数据，无自动化痕迹。
+            JobsIn 通过 Chrome 扩展读取实际岗位页面；请在同一个浏览器中安装扩展并登录 Boss直聘。
           </p>
           <div className="bg-muted p-3 rounded-md space-y-2">
             <p className="font-medium">安装步骤：</p>

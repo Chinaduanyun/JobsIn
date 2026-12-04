@@ -3,11 +3,11 @@ from __future__ import annotations
 import asyncio
 
 from fastapi import APIRouter, Depends, HTTPException
-from typing import Optional
+from typing import Literal, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.database import get_session
 from app.models import CollectionTask
@@ -28,16 +28,16 @@ def build_config_key(platform: str, keyword: str, city: str, salary: str) -> str
 
 
 class TaskCreate(BaseModel):
-    platform: str = "boss"
+    platform: Literal['boss'] = "boss"
     mode: Optional[str] = None
-    keyword: str
+    keyword: str = Field(min_length=1, max_length=100)
     city: str = "杭州"
     salary: str = ""
-    max_pages: int = 5
-    target_new_jobs: int = 20
-    stop_after_stale_pages: int = 2
-    start_page: Optional[int] = None
-    refresh_pages: int = 3
+    max_pages: int = Field(default=5, ge=1, le=100)
+    target_new_jobs: int = Field(default=20, ge=0, le=1000)
+    stop_after_stale_pages: int = Field(default=2, ge=1, le=100)
+    start_page: Optional[int] = Field(default=None, ge=1)
+    refresh_pages: int = Field(default=3, ge=0, le=100)
 
 
 @router.get("")
@@ -49,6 +49,9 @@ async def list_tasks(session: AsyncSession = Depends(get_session)):
 
 @router.post("")
 async def create_task(data: TaskCreate, session: AsyncSession = Depends(get_session)):
+    data.keyword = data.keyword.strip()
+    if not data.keyword:
+        raise HTTPException(status_code=422, detail="请输入岗位关键词")
     scraper = get_scraper(data.platform)
     city_code = scraper.resolve_city_code(data.city)
     config_key = build_config_key(data.platform, data.keyword, data.city, data.salary)

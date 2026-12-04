@@ -83,12 +83,12 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   if (message.action === 'apply_job') {
-    applyJob(message.greeting_text || '').then(sendResponse);
+    sendResponse({ success: false, error: '请复制文案并在岗位页面核对后手动发送。' });
     return true;
   }
 
   if (message.action === 'send_chat_greeting') {
-    sendGreetingOnChatPage(message.greeting_text || '').then(sendResponse);
+    sendResponse({ success: false, error: '自动发送尚未通过收件人与回执验证。' });
     return true;
   }
 

@@ -133,8 +133,12 @@ async function pollCommand() {
   if (!isPolling || pollInFlight) return;
 
   pollInFlight = true;
+  const heartbeat = setInterval(() => { reportSession().catch(() => {}); }, 5000);
   try {
     await flushPendingResults();
+    // Report only authentication presence, never cookie values. This is the
+    // same Chrome profile that will execute collection and application commands.
+    await reportSession();
 
     const resp = await apiFetch('/api/extension/command', {
       method: 'GET',
@@ -164,9 +168,20 @@ async function pollCommand() {
     }
     console.debug('[JobsIn] 轮询失败:', err.message);
   } finally {
+    clearInterval(heartbeat);
     pollInFlight = false;
     ensurePollingAlarm();
   }
+}
+
+async function reportSession() {
+  const cookies = await chrome.cookies.getAll({ domain: 'zhipin.com' });
+  const loggedIn = cookies.some(c => ['wt2', 'zp_at', 'token'].includes(c.name) && c.value);
+  await apiFetch('/api/extension/heartbeat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ logged_in: loggedIn }),
+  });
 }
 
 function ensurePollingAlarm() {
@@ -194,6 +209,9 @@ async function executeCommand(cmd) {
   let result = { success: false, error: 'unknown command type' };
 
   try {
+    if (cmd.expires_at && cmd.expires_at * 1000 <= Date.now()) {
+      throw new Error('命令已过期，未执行');
+    }
     switch (type) {
       case 'navigate_and_extract_jobs':
         result = await handleExtractJobs(cmd);
@@ -202,7 +220,11 @@ async function executeCommand(cmd) {
         result = await handleExtractDetail(cmd);
         break;
       case 'apply_job':
-        result = await handleApplyJob(cmd);
+        result = { success: false, error: '自动发送尚未通过收件人与回执验证，请在岗位页面手动发送。' };
+        break;
+      case 'open_login':
+        await chrome.tabs.create({ url: 'https://www.zhipin.com/web/user/', active: true });
+        result = { success: true };
         break;
       case 'ping':
         result = { success: true, data: { pong: true, timestamp: Date.now() } };
@@ -355,7 +377,7 @@ async function handleExtractDetail(cmd) {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const response = await sendToContent(tid, { action: 'extract_detail' }, 30000);
-      if (response?.description || response?.company_size || response?.company_industry || response?.salary) {
+      if (response?.description) {
         return { success: true, data: response };
       }
       lastError = new Error('详情页内容尚未就绪');

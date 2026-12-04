@@ -34,6 +34,7 @@ class ExtensionBridge:
         self._last_poll: float = 0
         self._last_result: float = 0
         self._security_check: bool = False
+        self._logged_in: bool = False
         self._expired_commands: dict[str, float] = {}
         self._late_result_ids: deque[str] = deque(maxlen=LATE_RESULT_HISTORY_LIMIT)
 
@@ -47,6 +48,14 @@ class ExtensionBridge:
     def security_check(self) -> bool:
         return self._security_check
 
+    @property
+    def logged_in(self) -> bool:
+        return self.connected and self._logged_in
+
+    def heartbeat(self, logged_in: bool) -> None:
+        self._last_poll = time.time()
+        self._logged_in = logged_in
+
     async def send_command(self, cmd_type: str, timeout: float = 30, **kwargs) -> dict:
         """发送命令给扩展，等待结果返回。"""
         self._prune_expired_commands()
@@ -56,7 +65,7 @@ class ExtensionBridge:
         future = loop.create_future()
         self._result_futures[cmd_id] = future
 
-        cmd = {"id": cmd_id, "type": cmd_type, **kwargs}
+        cmd = {"id": cmd_id, "type": cmd_type, "expires_at": time.time() + timeout, **kwargs}
         await self._command_queue.put(cmd)
         logger.info("[ExtBridge] 发送命令: %s (id=%s)", cmd_type, cmd_id)
 
@@ -76,23 +85,26 @@ class ExtensionBridge:
             self._expired_commands[cmd_id] = time.time()
             logger.error("[ExtBridge] 命令超时: %s (id=%s)", cmd_type, cmd_id)
             return {"success": False, "error": "命令执行超时", "transport_error": True}
+        finally:
+            self._result_futures.pop(cmd_id, None)
 
     async def get_pending_command(self) -> Optional[dict]:
         """扩展调用：获取待执行命令。支持 long-poll（最多等5秒）。"""
         self._last_poll = time.time()
         self._prune_expired_commands()
 
-        try:
-            cmd = self._command_queue.get_nowait()
-            return cmd
-        except asyncio.QueueEmpty:
-            pass
-
-        try:
-            cmd = await asyncio.wait_for(self._command_queue.get(), timeout=EXTENSION_LONG_POLL_TIMEOUT)
-            return cmd
-        except asyncio.TimeoutError:
-            return None
+        deadline = asyncio.get_running_loop().time() + EXTENSION_LONG_POLL_TIMEOUT
+        while True:
+            remaining = deadline - asyncio.get_running_loop().time()
+            if remaining <= 0:
+                return None
+            try:
+                cmd = await asyncio.wait_for(self._command_queue.get(), timeout=remaining)
+            except asyncio.TimeoutError:
+                return None
+            future = self._result_futures.get(cmd['id'])
+            if future and not future.done() and cmd['expires_at'] > time.time():
+                return cmd
 
     def report_result(self, command_id: str, result: dict) -> str:
         """扩展调用：报告命令执行结果。"""
@@ -119,6 +131,7 @@ class ExtensionBridge:
         self._prune_expired_commands()
         return {
             "connected": self.connected,
+            "logged_in": self.logged_in,
             "last_poll": self._last_poll,
             "last_result": self._last_result,
             "pending_commands": self._command_queue.qsize(),

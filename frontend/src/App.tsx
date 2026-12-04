@@ -6,11 +6,13 @@ import RecommendationsPage from '@/pages/RecommendationsPage'
 import ApplicationsPage from '@/pages/ApplicationsPage'
 import TasksPage from '@/pages/TasksPage'
 import ResumesPage from '@/pages/ResumesPage'
+import WorkspacePreview from '@/pages/WorkspacePreview'
 
 function App() {
   return (
     <BrowserRouter>
       <Routes>
+        <Route path="/preview" element={<WorkspacePreview />} />
         <Route element={<AppLayout />}>
           <Route path="/" element={<DashboardPage />} />
           <Route path="/jobs" element={<JobsPage />} />

@@ -24,6 +24,8 @@ PLATFORM_NAMES = {
 
 
 def get_scraper(platform: str) -> BaseScraper:
+    if platform != 'boss':
+        raise ValueError("当前仅支持 Boss直聘，其余平台尚未实现")
     scraper = _SCRAPERS.get(platform)
     if not scraper:
         raise ValueError(f"不支持的平台: {platform}")
@@ -31,4 +33,4 @@ def get_scraper(platform: str) -> BaseScraper:
 
 
 def list_platforms() -> list[dict]:
-    return [{"key": k, "name": v} for k, v in PLATFORM_NAMES.items()]
+    return [{"key": "boss", "name": PLATFORM_NAMES["boss"]}]

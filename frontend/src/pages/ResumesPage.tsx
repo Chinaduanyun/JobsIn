@@ -6,6 +6,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
 import { resumes as resumesApi } from '@/lib/api'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import type { Resume } from '@/types'
 import { Save, FileText, CheckCircle2 } from 'lucide-react'
 
@@ -16,6 +17,8 @@ export default function ResumesPage() {
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [loadFailed, setLoadFailed] = useState(false)
 
   useEffect(() => {
     resumesApi.list().then((list) => {
@@ -26,23 +29,28 @@ export default function ResumesPage() {
         setName(active.name)
         setContent(active.content)
       }
-    }).catch(() => {}).finally(() => setLoading(false))
+    }).catch((e: unknown) => {
+      setLoadFailed(true)
+      setError(e instanceof Error ? e.message : '简历加载失败，请刷新重试')
+    }).finally(() => setLoading(false))
   }, [])
 
   const handleSave = async () => {
     if (!content.trim()) return
     setSaving(true)
+    setSaved(false)
+    setError('')
     try {
       if (resume) {
-        await resumesApi.update(resume.id, { name, content })
+        setResume(await resumesApi.update(resume.id, { name, content }))
       } else {
         const created = await resumesApi.create({ name, content })
         setResume(created)
       }
       setSaved(true)
       setTimeout(() => setSaved(false), 2000)
-    } catch {
-      // ignore
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : '保存失败，请重试')
     } finally {
       setSaving(false)
     }
@@ -69,6 +77,7 @@ export default function ResumesPage() {
         )}
       </div>
 
+      {error && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
       <Card>
         <CardHeader className="pb-2">
           <CardTitle className="text-base text-muted-foreground">
@@ -95,7 +104,7 @@ export default function ResumesPage() {
             />
           </div>
           <div className="flex items-center gap-3">
-            <Button onClick={handleSave} disabled={saving || !content.trim()}>
+            <Button onClick={handleSave} disabled={saving || loading || loadFailed || !content.trim()}>
               <Save className="h-4 w-4 mr-1" />
               {saving ? '保存中...' : '保存简历'}
             </Button>

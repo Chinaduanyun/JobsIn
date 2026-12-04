@@ -18,6 +18,10 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
+class HeartbeatReport(BaseModel):
+    logged_in: bool
+
+
 class ResultReport(BaseModel):
     command_id: str
     success: bool
@@ -135,6 +139,12 @@ async def report_result(report: ResultReport):
     }
     disposition = extension_bridge.report_result(report.command_id, result)
     return {"received": disposition == "received", "disposition": disposition}
+
+
+@router.post("/heartbeat")
+async def heartbeat(report: HeartbeatReport):
+    extension_bridge.heartbeat(report.logged_in)
+    return {"ok": True}
 
 
 @router.get("/status")

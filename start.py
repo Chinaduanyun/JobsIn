@@ -90,11 +90,8 @@ def install_backend_deps():
         [str(VENV_PYTHON), "-c", "import fastapi"],
         capture_output=True,
     )
-    if result.returncode != 0:
-        print("📦 安装后端依赖...")
-        pip_install(req_file)
-    else:
-        print("✅ 后端依赖已安装")
+    print("📦 检查并安装后端依赖...")
+    pip_install(req_file)
 
 
 def install_playwright():
@@ -128,8 +125,8 @@ def build_frontend(force=False):
     dist = FRONTEND_DIR / "dist"
     if not dist.exists() or force:
         print("🔨 构建前端...")
-        npx = "npx.cmd" if platform.system() == "Windows" else "npx"
-        subprocess.run([npx, "vite", "build"], cwd=str(FRONTEND_DIR), check=True)
+        npm = "npm.cmd" if platform.system() == "Windows" else "npm"
+        subprocess.run([npm, "run", "build"], cwd=str(FRONTEND_DIR), check=True)
     else:
         print("✅ 前端已构建")
 
@@ -149,9 +146,9 @@ def start_server(port=27788):
         str(uvicorn) if uvicorn.exists() else str(VENV_PYTHON),
     ]
     if uvicorn.exists():
-        cmd.extend(["app.main:app", "--host", "0.0.0.0", "--port", str(port)])
+        cmd.extend(["app.main:app", "--host", "127.0.0.1", "--port", str(port)])
     else:
-        cmd.extend(["-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", str(port)])
+        cmd.extend(["-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)])
 
     try:
         subprocess.run(cmd, cwd=str(BACKEND_DIR))
@@ -174,7 +171,6 @@ def main():
     check_node()
     setup_venv()
     install_backend_deps()
-    install_playwright()
     install_frontend_deps()
 
     if not args.skip_build:

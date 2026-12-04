@@ -7,7 +7,12 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   })
   if (!res.ok) {
     const body = await res.text()
-    throw new Error(`${res.status}: ${body}`)
+    let message = body
+    try {
+      const parsed = JSON.parse(body)
+      if (typeof parsed.detail === 'string') message = parsed.detail
+    } catch { /* Non-JSON server response. */ }
+    throw new Error(message || `请求失败 (${res.status})`)
   }
   return res.json()
 }

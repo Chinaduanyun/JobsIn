@@ -19,7 +19,7 @@ import type { Job, JobAnalysis } from '@/types'
 import {
   Brain,
   MessageSquare,
-  Send,
+  Copy,
   ExternalLink,
   Loader2,
   Building2,
@@ -36,7 +36,7 @@ interface Props {
   onApply?: (jobId: number, greeting: string) => Promise<void>
 }
 
-export default function JobDetailDrawer({ job, open, onClose, onApply }: Props) {
+export default function JobDetailDrawer({ job, open, onClose }: Props) {
   const [analysis, setAnalysis] = useState<JobAnalysis | null>(null)
   const [greeting, setGreeting] = useState('')
   const [loading, setLoading] = useState('')
@@ -99,15 +99,13 @@ export default function JobDetailDrawer({ job, open, onClose, onApply }: Props) 
   }
 
   const handleApply = async () => {
-    if (!job || !onApply) return
-    setLoading('apply')
     setError('')
     try {
-      await onApply(job.id, greeting)
-    } catch (e: any) {
-      setError(e.message || '投递失败')
+      await navigator.clipboard.writeText(greeting)
+      setLoading('copied')
+    } catch {
+      setError('复制失败，请选中文案手动复制')
     }
-    setLoading('')
   }
 
   if (!job) return null
@@ -308,18 +306,16 @@ export default function JobDetailDrawer({ job, open, onClose, onApply }: Props) 
                   </div>
                 )}
 
-                {onApply && greeting && (
+                <p className="text-xs text-muted-foreground">请复制文案，在岗位页面确认招聘者后手动发送。自动发送暂未开放。</p>
+                {job.url && <a href={job.url} target="_blank" rel="noopener noreferrer" className="text-sm underline">打开原始岗位页面</a>}
+                {greeting && (
                   <Button
                     onClick={handleApply}
-                    disabled={loading === 'apply' || !greeting}
+                    disabled={!greeting}
                     className="w-full"
                   >
-                    {loading === 'apply' ? (
-                      <Loader2 className="h-4 w-4 mr-1 animate-spin" />
-                    ) : (
-                      <Send className="h-4 w-4 mr-1" />
-                    )}
-                    确认投递
+                    <Copy className="h-4 w-4 mr-1" />
+                    {loading === 'copied' ? '已复制，请核对后发送' : '复制沟通文案'}
                   </Button>
                 )}
               </TabsContent>

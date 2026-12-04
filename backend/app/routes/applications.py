@@ -46,12 +46,9 @@ async def batch_apply_endpoint(data: BatchApplyRequest):
     if not data.job_ids:
         raise HTTPException(status_code=400, detail="请选择至少一个岗位")
 
-    batch_id = await batch_apply(data.job_ids, data.greeting_texts)
-    return {
-        "message": f"批量投递已启动，共 {len(data.job_ids)} 个岗位",
-        "total": len(data.job_ids),
-        "batch_id": batch_id,
-    }
+    from app.services.boss_applicant import AUTO_SEND_DISABLED
+    raise HTTPException(status_code=409, detail=AUTO_SEND_DISABLED)
+
 
 
 # ── 批次操作 ──────────────────────────────────
@@ -135,24 +132,9 @@ async def pause_application(app_id: int):
 @router.post("/{app_id}/retry")
 async def retry_application(app_id: int, session: AsyncSession = Depends(get_session)):
     """重新投递（recorded/failed 状态的投递）"""
-    app = await session.get(Application, app_id)
-    if not app:
-        raise HTTPException(status_code=404, detail="投递记录不存在")
-    if app.status not in ("recorded", "failed", "paused"):
-        raise HTTPException(status_code=400, detail=f"状态 {app.status} 不可重试")
+    from app.services.boss_applicant import AUTO_SEND_DISABLED
+    raise HTTPException(status_code=409, detail=AUTO_SEND_DISABLED)
 
-    job = await session.get(Job, app.job_id)
-    if not job:
-        raise HTTPException(status_code=400, detail="岗位不存在")
-
-    # 更新状态为 sending
-    app.status = "sending"
-    await session.commit()
-
-    # 异步执行重新投递
-    import asyncio
-    asyncio.create_task(_retry_single(app.id, job, app.greeting_text))
-    return {"message": "重新投递已启动"}
 
 
 async def _retry_single(app_id: int, job, greeting_text: str):

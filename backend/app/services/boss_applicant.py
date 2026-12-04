@@ -45,8 +45,16 @@ async def _get_apply_delay() -> tuple[float, float]:
         return 5.0, 15.0
 
 
+AUTO_SEND_DISABLED = "自动发送暂不可用：当前尚未验证收件人与发送回执。请复制文案，在岗位页面核对后手动发送。"
+
+
+def require_verified_sender() -> None:
+    raise RuntimeError(AUTO_SEND_DISABLED)
+
+
 async def _send_via_extension(job: Job, greeting_text: str) -> dict:
-    """通过 Chrome 扩展发送投递"""
+    """仅允许具备可靠收件人和回执验证的发送实现。"""
+    require_verified_sender()
     from app.services.extension_bridge import extension_bridge
 
     if not extension_bridge.connected:
@@ -79,6 +87,7 @@ async def _send_via_extension(job: Job, greeting_text: str) -> dict:
 
 async def apply_to_job(job_id: int, greeting_text: str | None = None) -> Application:
     """对指定岗位执行投递（通过 Chrome 扩展实际发送）"""
+    require_verified_sender()
     from app.services.browser import boss_browser
     if not boss_browser.logged_in:
         raise RuntimeError("未登录，请先完成登录")
@@ -130,6 +139,7 @@ async def apply_to_job(job_id: int, greeting_text: str | None = None) -> Applica
 
 async def batch_apply(job_ids: list[int], greeting_texts: dict[int, str] | None = None) -> int:
     """批量投递岗位，返回 batch_id"""
+    require_verified_sender()
     # 创建批次
     async with async_session() as session:
         batch = ApplicationBatch(
@@ -279,6 +289,7 @@ async def pause_batch(batch_id: int):
 
 async def resume_batch(batch_id: int):
     """恢复批量投递"""
+    require_verified_sender()
     async with async_session() as session:
         b = await session.get(ApplicationBatch, batch_id)
         if not b or b.status != "paused":

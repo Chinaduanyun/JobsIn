@@ -142,13 +142,13 @@ export default function RecommendationsPage() {
             )}
             {selectedIds.size === selectableItems.length && selectableItems.length > 0 ? '取消全选' : '全选本页'}
           </Button>
-          <Button size="sm" onClick={handleBatchApply} disabled={!!batchLoading}>
+          <Button size="sm" onClick={handleBatchApply} disabled title="请在岗位详情复制文案并手动发送">
             {batchLoading === 'apply' ? (
               <Loader2 className="h-4 w-4 mr-1 animate-spin" />
             ) : (
               <Send className="h-4 w-4 mr-1" />
             )}
-            批量投递 ({selectedIds.size})
+            自动投递暂未开放 ({selectedIds.size})
           </Button>
         </div>
       )}
