@@ -17,23 +17,9 @@ from sqlmodel import SQLModel
 
 from app.models import Job, Resume
 from app.main import app
-from app.local_auth import owner_secret
 from app.routes import extension
 from app.services.extension_bridge import ExtensionBridge
 from app.routes import chat
-
-
-class PairingFileTests(unittest.TestCase):
-    def test_out_of_band_key_is_stable_and_requires_owner_only_file(self):
-        with tempfile.TemporaryDirectory() as directory:
-            file = Path(directory) / 'workspace.key'
-            first = owner_secret(file)
-            self.assertRegex(first, r'^[0-9a-f]{64}$')
-            self.assertEqual(stat.S_IMODE(file.stat().st_mode), 0o600)
-            self.assertEqual(owner_secret(file), first)
-            file.chmod(0o644)
-            with self.assertRaises(RuntimeError):
-                owner_secret(file)
 
 
 class ChatTests(unittest.IsolatedAsyncioTestCase):
@@ -85,8 +71,8 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         alternate = key | {'X-JobsIn-Extension-Session': '22222222-2222-4222-8222-222222222222'}
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
             with patch.object(app, 'state', workspace_secret='a'*64, extension_secret='b'*64), patch.object(extension, 'extension_bridge', bridge):
-                self.assertEqual((await client.put('/api/config', json={'ai_model': 'test'})).status_code, 401)
-                self.assertEqual((await client.get('/api/jobs/1/chat/attempt')).status_code, 401)
+                self.assertEqual((await client.put('/api/config', json={'ai_model': 'test'},headers={'Origin':'https://example.invalid'})).status_code, 403)
+                self.assertEqual((await client.get('/api/jobs/1/chat/attempt')).status_code, 200)
                 self.assertEqual((await client.get('/api/jobs/1/chat/attempt', headers=workspace)).status_code, 200)
                 self.assertEqual((await client.get('/api/extension/command')).status_code, 401)
                 heartbeat = {'version': '1.6.12', 'logged_in': True}

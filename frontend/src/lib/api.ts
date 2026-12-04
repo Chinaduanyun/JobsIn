@@ -1,4 +1,3 @@
-import {workspaceHeaders, workspaceKey, saveWorkspaceKey} from './localAuth'
 
 const BASE = '/api'
 
@@ -151,12 +150,10 @@ export const browser = {
 export const config = {
   get: () => request<import('@/types').SystemConfig>('/config'),
   update: (data: Record<string, string>) => {
-    if (!workspaceKey()) saveWorkspaceKey(window.prompt('请输入本机 workspace.key（仅用于当前标签页）') ?? '')
     return request<import('@/types').SystemConfig>('/config', {
       method: 'PUT',
-      headers: workspaceHeaders(),
       body: JSON.stringify(data),
-    }).catch(error => { sessionStorage.removeItem('jobsin.workspace.key'); throw error })
+    })
   },
 }
 

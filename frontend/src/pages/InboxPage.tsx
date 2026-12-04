@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-import { saveWorkspaceKey, workspaceHeaders, workspaceKey } from '@/lib/localAuth'
 
 type Item = { in_latest_sync: boolean; conversation_id: string; recruiter: string; company: string; sender: string; time: string; preview: string; unread: boolean | null; pending_reply: boolean | null }
 type Draft = { reply: string; basis: string; needs_confirmation: string }
@@ -10,7 +9,7 @@ const label = (value: boolean | null, yes: string, no: string) => value === null
 const status: Record<string, string> = { sending: '核实中', sent: '页面显示已发送（不代表已读）', failed: '未发送', unknown: '结果未知，请到 BOSS 核对，勿重发', expired: '预览已过期' }
 
 async function request<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
-  const response = await fetch('/api' + path, { redirect: 'error', headers: workspaceHeaders(), signal,
+  const response = await fetch('/api' + path, { redirect: 'error', headers: {'Content-Type':'application/json'}, signal,
     ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }) })
   const data = await response.json().catch(() => null)
   if (!response.ok || data === null) throw new Error(typeof data?.detail === 'string' ? data.detail : '请求未完成，请检查本地服务。')
@@ -18,9 +17,6 @@ async function request<T>(path: string, body?: object, signal?: AbortSignal): Pr
 }
 
 export default function InboxPage() {
-  const [paired, setPaired] = useState(() => Boolean(workspaceKey()))
-  const [changing, setChanging] = useState(false)
-  const [key, setKey] = useState('')
   const [items, setItems] = useState<Item[]>([])
   const [opened, setOpened] = useState<Opened>()
   const [attempt, setAttempt] = useState<Attempt>()
@@ -31,18 +27,17 @@ export default function InboxPage() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const guard = useRef(false)
-  const locked = !paired || busy || changing
+  const locked = busy
   const unsafe = attempt?.status === 'unknown' || attempt?.status === 'sending'
   const target = { conversation_id: opened?.snapshot.conversation_id, anchor: opened?.snapshot.anchor, review_token: opened?.review_token }
   const eligible = !!opened && !!opened.snapshot.company && !!opened.snapshot.job_title && opened.snapshot.messages.every(m => m.direction !== 'unknown')
 
   useEffect(() => {
-    if (!paired) return
     const controller = new AbortController()
     request<Item[]>('/inbox', undefined, controller.signal).then(data => { if (!controller.signal.aborted) setItems(data) })
       .catch(e => { if (!controller.signal.aborted) setError(e.message) })
     return () => controller.abort()
-  }, [paired])
+  }, [])
 
   async function run(fn: () => Promise<void>) {
     if (guard.current) return
@@ -58,17 +53,7 @@ export default function InboxPage() {
   return <section>
     <h1>消息</h1>
     <p>独立于岗位库。先在 BOSS 打开唯一的聊天标签页，再同步当前可见列表；同步不打开会话、不发消息。读取会选择指定会话，BOSS 可能因此标记已读。</p>
-    {paired && <button type="button" disabled={busy} onClick={() => setChanging(!changing)}>更换工作台密钥</button>}
-    {(!paired || changing) && <form onSubmit={e => {
-      e.preventDefault()
-      void run(async () => {
-        saveWorkspaceKey(key); setKey(''); setChanging(false); reset(); setPrepared([]); setItems([])
-        if (paired) setItems(await request<Item[]>('/inbox')); else setPaired(true)
-      })
-    }}>
-      <label>本机工作台密钥（workspace.key） <input type="password" autoComplete="off" value={key} onChange={e => setKey(e.target.value)} /></label>
-      <button type="submit" disabled={busy}>配对本机工作台</button>
-    </form>}
+
     <button type="button" disabled={locked} onClick={() => void run(async () => {
       reset(); setPrepared([]); setItems(await request<Item[]>('/inbox/sync', {}))
     })}>同步 BOSS 可见会话</button>

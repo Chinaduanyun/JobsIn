@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from urllib.parse import urlsplit
 
 from app.database import init_db
-from app.local_auth import WORKSPACE_ORIGINS, initialize, workspace_access
+from app.local_auth import WORKSPACE_ORIGINS, workspace_access
 from app.routes import jobs, tasks, resumes, ai, browser, config, applications, extension, workspace, chat, inbox
 from app.services import work_queue, discovery
 from app.routes import discovery as discovery_routes
@@ -25,7 +25,6 @@ logging.getLogger("app").setLevel(logging.DEBUG)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    initialize(app)
     await init_db()
     await chat.recover()
     # Interrupt discovery-owned pending work before the shared queue can claim it.

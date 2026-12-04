@@ -30,13 +30,17 @@ function getApiBaseCandidates() {
   return [activeApiBase, ...API_BASES.filter(base => base !== activeApiBase)];
 }
 
+const bridgeSession = restrictLocalStorage.then(async () => {
+  const {localBridgeSession} = await chrome.storage.local.get('localBridgeSession');
+  if (localBridgeSession) return localBridgeSession;
+  const session = crypto.randomUUID();
+  await chrome.storage.local.set({localBridgeSession: session});
+  return session;
+});
 async function apiFetch(path, options = {}) {
   if (BRIDGE_PATHS.has(path)) {
     await restrictLocalStorage;
-    const { bridgePairing } = await chrome.storage.local.get('bridgePairing');
-    if (!bridgePairing) throw new Error('请在扩展弹窗输入本机扩展配对密钥。');
-    options = {...options, headers: {...options.headers, 'X-JobsIn-Extension': bridgePairing.key,
-      'X-JobsIn-Extension-Id': chrome.runtime.id, 'X-JobsIn-Extension-Session': bridgePairing.session}};
+    options = {...options, headers: {...options.headers, 'X-JobsIn-Extension-Id': chrome.runtime.id, 'X-JobsIn-Extension-Session': await bridgeSession}};
   }
   let lastError = null;
 

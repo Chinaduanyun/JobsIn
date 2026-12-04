@@ -84,8 +84,8 @@ async def recover():
 
 
 async def browser_command(kind, session=None, **kwargs):
-    if not extension_bridge.connected or extension_bridge.extension_version not in {'1.6.12', '1.6.13'}:
-        raise HTTPException(409, '请配对并连接 JobsIn 扩展 1.6.13。')
+    if not extension_bridge.connected or extension_bridge.extension_version not in {'1.6.12', '1.6.13', '1.6.14'}:
+        raise HTTPException(409, '请连接 JobsIn 扩展 1.6.14。')
     if session is None:
         session = extension_bridge.extension_session
     if session is None:

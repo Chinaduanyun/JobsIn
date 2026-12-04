@@ -87,8 +87,8 @@ class InboxTests(unittest.IsolatedAsyncioTestCase):
         return dict(conversation_id=id, anchor=data['snapshot']['anchor'], review_token=data['review_token'])
 
     async def test_zero_jobs_multiple_contacts_unknown_and_agent_api(self):
-        self.assertEqual((await self.client.get('/api/inbox')).status_code, 401)
-        self.assertEqual((await self.client.post('/api/inbox/reply-draft', json={})).status_code, 401)
+        self.assertEqual((await self.client.get('/api/inbox')).status_code, 200)
+        self.assertEqual((await self.client.post('/api/inbox/reply-draft', json={})).status_code, 422)
         self.assertEqual(await self.get(''), [])
         rows = {i['conversation_id']: i for i in await self.post('sync')}
         self.assertEqual({k: (i['unread'], i['pending_reply']) for k, i in rows.items()},
@@ -133,7 +133,7 @@ class InboxTests(unittest.IsolatedAsyncioTestCase):
         a = await self.open('a')
         preview = await self.post('send-preview', {**a, 'text': '核对过的回复'})
         path = f"/api/message-attempts/{preview['id']}/confirm"
-        self.assertEqual((await self.client.post(path)).status_code, 401)
+        self.assertEqual((await self.client.post(path, headers={'Origin':'https://example.invalid'})).status_code, 403)
         for _ in range(2):
             self.assertEqual((await self.client.post(path, headers=KEY)).json()['status'], 'sent')
         self.assertEqual([c.args[0] for c in self.browser.await_args_list].count('bound_chat_send'), 1)
@@ -167,7 +167,7 @@ class AgentTests(unittest.TestCase):
             self.assertEqual(result, {'reply': '草稿'})
             first, second = [c.args[0] for c in opener.open.call_args_list]
             self.assertIn('a%26op%3Dsend', first.full_url)
-            self.assertEqual(first.headers['X-jobsin-workspace'], 'f' * 64)
+            self.assertNotIn('X-jobsin-workspace',first.headers)
             self.assertEqual(second.full_url.split('/api/')[1], 'inbox/reply-draft')
             self.assertEqual(json.loads(second.data), {**target, 'review_token': 'token'})
         with patch.dict(api.__globals__, {'BASE': 'http://example.invalid', 'inbox_key': Mock(side_effect=AssertionError)}):

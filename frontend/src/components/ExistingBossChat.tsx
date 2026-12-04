@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { saveWorkspaceKey, workspaceHeaders, workspaceKey } from '@/lib/localAuth'
 
 type Attempt = { id: string; status: string; text: string; detail: string; recruiter: string; recruiter_id: string; company: string; job_title: string; anchor: string; expires_at: number }
 type Snapshot = { review_token: string; conversation_id: string; anchor: string; recruiter: string; recruiter_id: string; company: string; job_title: string; complete: boolean; messages: { id: string; direction: string; text: string; truncated: boolean }[]; last_attempt: Attempt | null }
 const outcomes: Record<string, string> = { preview: '待确认', sending: '正在核实发送结果', sent: '页面显示已发送（不代表已读）', failed: '未发送', unknown: '结果未知，请到 BOSS 核对，勿重发', expired: '预览已过期' }
 
 async function request<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
-  const response = await fetch('/api' + path, {redirect: 'error', headers: workspaceHeaders(), signal,
+  const response = await fetch('/api' + path, {redirect: 'error', headers: {'Content-Type':'application/json'}, signal,
     ...(body === undefined ? {} : {method: 'POST', body: JSON.stringify(body)}),
   })
   const data = await response.json()
@@ -23,19 +22,15 @@ export function ExistingBossChat({ jobId, disabled }: { jobId: number; disabled:
   const [error, setError] = useState('')
   const guard = useRef(false)
   const base = `/jobs/${jobId}/chat/`
-  const [keyInput, setKeyInput] = useState('')
-  const [showPairing, setShowPairing] = useState(false)
-  const [paired, setPaired] = useState(() => Boolean(workspaceKey()))
   useEffect(() => {
-    if (!paired) return
     const controller = new AbortController()
     request<Attempt | null>(base + 'attempt', undefined, controller.signal).then(result => {
       if (!controller.signal.aborted && result) setAttempt(previous => previous ?? result)
     }).catch(e => { if (!controller.signal.aborted) setError(String(e.message)) })
     return () => controller.abort()
-  }, [base, paired])
+  }, [base])
   const target = { review_token: snap?.review_token, conversation_id: snap?.conversation_id, anchor: snap?.anchor }
-  const locked = disabled || busy || !paired
+  const locked = disabled || busy
   const unsafe = attempt?.status === 'unknown' || attempt?.status === 'sending'
   async function run(fn: () => Promise<void>) {
     if (guard.current || disabled) return
@@ -46,20 +41,7 @@ export function ExistingBossChat({ jobId, disabled }: { jobId: number; disabled:
   }
   return <section>
     <h3>已有 BOSS 会话</h3>
-    {paired && <button type="button" disabled={disabled || busy} onClick={() => setShowPairing(!showPairing)}>更换工作台密钥</button>}
-    {(!paired || showPairing) && <div>
-    <label>本机工作台密钥（workspace.key） <input type="password" autoComplete="off" value={keyInput} onChange={e => setKeyInput(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') e.preventDefault() }} /></label>
-    <button type="button" disabled={disabled || busy} onClick={() => {
-      try {
-        saveWorkspaceKey(keyInput)
-        setKeyInput(''); setShowPairing(false); setError(''); setPaired(true)
-        void run(async () => {
-          const prior = await request<Attempt | null>(base + 'attempt')
-          if (prior) setAttempt(prior)
-        })
-      } catch (e) { setError(e instanceof Error ? e.message : '配对失败') }
-    }}>配对本机工作台</button>
-    </div>}
+
     <p>先在 BOSS 手动打开与所选岗位对应的会话，只保留一个聊天标签页。同步不会打开聊天或发送消息。</p>
     <button type="button" disabled={locked} onClick={() => void run(async () => {
       setSnap(undefined); setAttempt(previous => previous?.status === 'preview' ? undefined : previous); setText(''); setAdvice('')

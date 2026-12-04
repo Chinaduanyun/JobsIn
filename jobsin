@@ -3,9 +3,6 @@
 import argparse
 import json
 import os
-from pathlib import Path
-import re
-import stat
 import sys
 from urllib.parse import urlencode, urlsplit
 import urllib.error
@@ -18,21 +15,6 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def inbox_key():
-    try:
-        path = Path(__file__).resolve().parent / 'backend/data/workspace.key'
-        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as handle:
-            info = os.fstat(handle.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-                raise ValueError()
-            key = handle.read(66).strip()
-        if re.fullmatch(r'[0-9a-f]{64}', key):
-            return key
-    except (OSError, ValueError):
-        pass
-    raise RuntimeError('无法读取仅所有者可访问的本机 workspace.key。')
-
-
 def api(path,method='GET',body=None):
     headers = {'Content-Type':'application/json'}
     opener = urllib.request.urlopen
@@ -41,7 +23,6 @@ def api(path,method='GET',body=None):
         if (url.scheme != 'http' or url.hostname not in ('localhost','127.0.0.1','::1') or
                 url.username is not None or url.path or url.query or url.fragment):
             raise RuntimeError('消息 API 仅允许直接访问本机 HTTP 工作台。')
-        headers['X-JobsIn-Workspace'] = inbox_key()
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect()).open
     request=urllib.request.Request(BASE+'/api/'+path,data=json.dumps(body).encode() if body is not None else None,headers=headers,method=method)
     try:
