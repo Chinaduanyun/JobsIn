@@ -1,21 +1,115 @@
 import {useEffect,useRef,useState} from 'react'
 import {Link,useSearchParams} from 'react-router-dom'
-import {ai} from '@/lib/api'
 import {workspaceRequest,stages,activeTask,type Stage,type WorkspaceJob,type WorkspaceTask} from '@/lib/workspace'
-import type {JobAnalysis} from '@/types'
+import JobFacts, {ScoreBreakdown} from '@/components/JobFacts'
+import type {Opportunity} from '@/lib/discovery'
+import {facts,displayTime} from '@/lib/display'
+import './job-actions.css'
+
 export default function WorkspacePage({pipeline=false}:{pipeline?:boolean}){
  const [params,setParams]=useSearchParams(),[keyword,setKeyword]=useState(params.get('keyword')||''),[stage,setStage]=useState(params.get('stage')||''),[page,setPage]=useState(1)
  const [items,setItems]=useState<WorkspaceJob[]>([]),[total,setTotal]=useState(0),[loading,setLoading]=useState(false),[error,setError]=useState(''),[revision,refresh]=useState(0)
  const selected=Number(params.get('job'))||null
  useEffect(()=>{const controller=new AbortController();setLoading(true);setError('');workspaceRequest<{items:WorkspaceJob[];total:number}>(`/jobs?${new URLSearchParams({keyword:params.get('keyword')||'',stage,page:String(page),size:'30'})}`,{signal:controller.signal}).then(d=>{setItems(d.items);setTotal(d.total)}).catch(e=>{if(!controller.signal.aborted)setError(String(e))}).finally(()=>{if(!controller.signal.aborted)setLoading(false)});return()=>controller.abort()},[params.get('keyword'),stage,page,revision])
  const choose=(id:number|null)=>setParams(p=>{const n=new URLSearchParams(p);if(id)n.set('job',String(id));else n.delete('job');return n})
- return <><header className="page-head"><div><p className="eyebrow">{pipeline?'YOUR PROGRESS':'JOBS WORKSPACE'}</p><h1>{pipeline?'求职进展':'岗位工作台'}</h1><p>{pipeline?'阶段为手动记录，不代表消息已送达或平台已确认投递。':'阅读原始信息与分析证据，保留自己的判断。'}</p></div><Link className="primary-link" to="/tasks">采集岗位</Link></header><form className="workspace-filters" onSubmit={e=>{e.preventDefault();setPage(1);setParams(p=>{const n=new URLSearchParams(p);n.set('keyword',keyword);return n})}}><label>搜索岗位 / 公司<input value={keyword} onChange={e=>setKeyword(e.target.value)} placeholder="输入关键词"/></label><label>求职阶段<select value={stage} onChange={e=>{setStage(e.target.value);setPage(1);setParams(p=>{const n=new URLSearchParams(p);n.set('stage',e.target.value);return n})}}><option value="">全部阶段</option>{Object.entries(stages).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label><button type="submit">搜索</button><button type="button" onClick={()=>refresh(x=>x+1)}>刷新</button></form>{error&&<p role="alert" className="feedback error">{error}</p>}<div className={`jobs-split ${selected?'has-selection':''}`}><section className="surface job-list" aria-label="岗位列表"><p className="muted" role="status">{loading?'正在加载…':`${total} 个本地岗位 · 第 ${page} 页`}</p>{!loading&&!items.length&&<p>没有符合条件的岗位。调整筛选，或先创建采集任务。</p>}{items.map(job=><button className={`job-card ${selected===job.id?'selected':''}`} key={job.id} onClick={()=>choose(job.id)} aria-pressed={selected===job.id}><span className="job-title">{job.title}</span><strong className="salary">{job.salary||'薪资未提供'}</strong><span>{job.company}</span><small>{job.city} · {job.experience} · {job.education}</small><small>{stages[job.stage]||job.stage}{job.analysis?` · 分析 ${job.analysis.overall_score} 分`:' · 尚未分析'}</small></button>)}<div className="pagination"><button disabled={page===1||loading} onClick={()=>setPage(p=>p-1)}>上一页</button><button disabled={page*30>=total||loading} onClick={()=>setPage(p=>p+1)}>下一页</button></div></section>{selected?<JobPanel key={selected} id={selected} seed={items.find(j=>j.id===selected)} close={()=>choose(null)} updated={()=>refresh(x=>x+1)}/>:<section className="surface empty-detail"><h2>选择一个岗位</h2><p>在这里阅读岗位详情、查看分析依据，或编辑沟通草稿。</p></section>}</div></>
+ return <>
+  <header className="page-head"><h1>{pipeline?'求职进展':'岗位工作台'}</h1><Link className="primary-link" to="/tasks">采集岗位</Link></header>
+  <form className="workspace-filters" onSubmit={e=>{e.preventDefault();setPage(1);setParams(p=>{const n=new URLSearchParams(p);n.set('keyword',keyword);return n})}}>
+   <label>搜索岗位 / 公司<input value={keyword} onChange={e=>setKeyword(e.target.value)} placeholder="输入关键词"/></label>
+   <label>求职阶段<select value={stage} onChange={e=>{setStage(e.target.value);setPage(1);setParams(p=>{const n=new URLSearchParams(p);n.set('stage',e.target.value);return n})}}><option value="">全部阶段</option>{Object.entries(stages).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
+   <button type="submit">搜索</button><button type="button" onClick={()=>refresh(x=>x+1)}>刷新</button>
+  </form>
+  {error&&<p role="alert" className="feedback error">{error}</p>}
+  <div className={`jobs-split ${selected?'has-selection':''}`}>
+   <section className="surface job-list" aria-label="岗位列表">
+    <p className="muted" role="status">{loading?'正在加载…':`${total} 个本地岗位 / 第 ${page} 页`}</p>
+    {!loading&&!items.length&&<p>没有符合条件的岗位。调整筛选，或先创建采集任务。</p>}
+    {items.map(job=><button className={`job-card ${selected===job.id?'selected':''}`} key={job.id} onClick={()=>choose(job.id)} aria-pressed={selected===job.id}>
+     <span className="job-title">{job.title}</span><strong className="salary">{job.salary||'薪资未提供'}</strong><span>{job.company}</span><small>{facts(job.city,job.experience,job.education)}</small><small>{stages[job.stage]||job.stage}{job.analysis?` / 分析 ${Math.round(job.analysis.overall_score * 100)} 分`:' / 尚未分析'}</small>
+    </button>)}
+    <div className="pagination"><button disabled={page===1||loading} onClick={()=>setPage(p=>p-1)}>上一页</button><button disabled={page*30>=total||loading} onClick={()=>setPage(p=>p+1)}>下一页</button></div>
+   </section>
+   {selected?<JobPanel key={selected} id={selected} seed={items.find(j=>j.id===selected)} close={()=>choose(null)} updated={()=>refresh(x=>x+1)}/>:<section className="surface empty-detail"><h2>选择一个岗位</h2><p>查看匹配依据、记录进展，或准备沟通草稿。</p></section>}
+  </div>
+ </>
 }
+
+type Action='analyze'|'greeting'|'note'|'stage'
+const labels:Record<Action,string>={analyze:'分析岗位',greeting:'准备沟通',note:'备注',stage:'求职阶段'}
 function JobPanel({id,seed,close,updated}:{id:number;seed?:WorkspaceJob;close:()=>void;updated:()=>void}){
- const [job,setJob]=useState<WorkspaceJob|undefined>(seed),[analysis,setAnalysis]=useState<JobAnalysis|null>(seed?.analysis||null),[draft,setDraft]=useState(seed?.analysis?.greeting_text||''),[task,setTask]=useState<WorkspaceTask|null>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[note,setNote]=useState('')
- const alive=useRef(true)
- useEffect(()=>{alive.current=true;const c=new AbortController();workspaceRequest<{items:WorkspaceJob[]}>(`/jobs?keyword=&stage=&page=1&size=30`,{signal:c.signal}).then(async first=>{let found=first.items.find(j=>j.id===id);if(!found){const response=await fetch('/api/jobs/'+id,{signal:c.signal});if(!response.ok)throw new Error('无法读取岗位');const j=await response.json();found={...j,stage:j.stage||seed?.stage||'',analysis:j.analysis||null}}if(found&&alive.current&&!c.signal.aborted){setJob(found);setAnalysis(found.analysis);setDraft(found.analysis?.greeting_text||'')}}).catch(e=>{if(alive.current&&!c.signal.aborted)setError(String(e))});return()=>{alive.current=false;c.abort()}},[id])
- useEffect(()=>{if(!task||!activeTask(task))return;let stopped=false;const timer=setTimeout(async()=>{try{const next=await workspaceRequest<WorkspaceTask>('/tasks/'+encodeURIComponent(task.id));if(stopped)return;setTask(next);if(!activeTask(next)){setBusy(false);if(next.error)setError(next.error);else if(['completed','success','succeeded'].includes(next.status)){setNotice('任务已完成。');if(next.result?.greeting_text)setDraft(String(next.result.greeting_text));const a=await ai.getAnalysis(id);if(!stopped){setAnalysis(a);if(task.kind==='greeting'&&a?.greeting_text)setDraft(a.greeting_text);updated()}}}}catch(e){if(!stopped){setError(String(e));setBusy(false)}}},1800);return()=>{stopped=true;clearTimeout(timer)}},[task,id])
- const start=async(kind:'analyze'|'greeting')=>{setError('');setNotice('');setBusy(true);try{const t=await workspaceRequest<{task_id:string}>('/'+kind,{method:'POST',body:JSON.stringify({job_id:id})});if(alive.current)setTask({id:t.task_id,kind,status:'pending',progress:0,total:1,created_at:''})}catch(e){if(alive.current){setError(String(e));setBusy(false)}}}
- return <section className="surface job-detail" aria-label="岗位详情"><button className="back-list" onClick={close}>← 返回列表</button>{error&&<p className="feedback error" role="alert">{error}</p>}{notice&&<p className="feedback" role="status">{notice}</p>}{!job?<p>正在读取岗位…</p>:<><p className="eyebrow">{job.platform} · #{id}</p><h2>{job.title}</h2><p className="salary">{job.salary}</p><p>{job.company} · {job.city}</p><p className="muted">{job.experience} / {job.education} · 采集于 {job.collected_at}</p>{/^https?:\/\//i.test(job.url)&&<a className="text-link" href={job.url} target="_blank" rel="noreferrer">打开原始岗位 ↗</a>}<hr/><h3>岗位原文</h3><p className="job-description">{job.description||'尚未采集岗位描述，请查看原始页面。'}</p><h3>分析与依据</h3><p className="muted">AI 操作会将岗位与档案发送至你配置的模型。档案或岗位更新后请重新分析。</p><div className="action-row"><button disabled={busy} onClick={()=>start('analyze')}>分析岗位</button><button disabled={busy} onClick={()=>start('greeting')}>生成沟通草稿</button></div>{task&&<div className="feedback" role="status"><p>用户发起 · {task.kind} · {task.status} · {task.progress}/{task.total}</p><code>{task.id}</code>{activeTask(task)&&<button onClick={async()=>{try{const t=await workspaceRequest<WorkspaceTask>('/tasks/'+encodeURIComponent(task.id)+'/cancel',{method:'POST'});if(alive.current){setTask(t);setBusy(activeTask(t))}}catch(e){if(alive.current)setError(String(e))}}}>取消</button>}</div>}{analysis?<><p><strong>{analysis.overall_score} / 100</strong> · 分析时间 {analysis.created_at}</p><p className="job-description">{analysis.suggestion}</p><details><summary>查看分析证据 / 原始评分</summary><pre>{analysis.scores_json}</pre></details><p className="muted">后端未提供的档案版本、岗位版本与新鲜度：未知，不能保证该分析仍适用。</p></>:<p className="muted">尚无分析。这里不会在分析前编造匹配分。</p>}<label className="field-label">沟通草稿（可编辑，不会自动发送）<textarea rows={7} value={draft} onChange={e=>setDraft(e.target.value)}/></label><button disabled={!draft} onClick={async()=>{try{await navigator.clipboard.writeText(draft);setNotice('已复制草稿。请自行确认内容后发送。')}catch{setError('复制失败，请选择文本手动复制。')}}}>复制草稿</button><hr/><h3>记录求职进展</h3><p className="muted">仅保存人工记录，不是已验证的送达结果。</p><label className="field-label">备注<textarea value={note} onChange={e=>setNote(e.target.value)} rows={2}/></label><button disabled={busy||!job.stage} onClick={async()=>{setBusy(true);try{await workspaceRequest('/jobs/'+id,{method:'PATCH',body:JSON.stringify({stage:job.stage,note})});if(alive.current)setNotice('备注已保存')}catch(e){if(alive.current)setError(String(e))}finally{if(alive.current)setBusy(false)}}}>保存备注</button><label className="field-label">阶段<select value={job.stage} disabled={busy} onChange={async e=>{const stage=e.target.value as Stage;setBusy(true);setError('');try{await workspaceRequest('/jobs/'+id,{method:'PATCH',body:JSON.stringify({stage,note})});if(alive.current){setJob({...job,stage});setNotice('进展已保存');updated()}}catch(e){if(alive.current)setError(String(e))}finally{if(alive.current)setBusy(false)}}}>{!job.stage&&<option value="" disabled>当前阶段未知，请选择以记录</option>}{Object.entries(stages).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label></>}</section>
+ const [job,setJob]=useState<Opportunity|undefined>(seed),[draft,setDraft]=useState(seed?.analysis?.greeting_text||'')
+ const [task,setTask]=useState<WorkspaceTask|null>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[saving,setSaving]=useState(false)
+ const [action,setAction]=useState<Action|null>(null),[note,setNote]=useState(''),[nextStage,setNextStage]=useState<Stage>('new')
+ const alive=useRef(true),dialog=useRef<HTMLDialogElement>(null),draftBox=useRef<HTMLTextAreaElement>(null)
+ const busy=saving||!!(task&&activeTask(task)),analysis=job?.analysis
+ useEffect(()=>{alive.current=true;const c=new AbortController();workspaceRequest<Opportunity>('/jobs/'+id,{signal:c.signal}).then(found=>{if(!c.signal.aborted){setJob(found);setDraft(found.analysis?.greeting_text||'')}}).catch(e=>{if(!c.signal.aborted)setError(String(e))});return()=>{alive.current=false;c.abort()}},[id])
+ useEffect(()=>{if(action)dialog.current?.showModal();else dialog.current?.close()},[action])
+ useEffect(()=>{
+  if(!task||!activeTask(task))return
+  let stopped=false
+  const timer=setTimeout(async()=>{
+   try{
+    const next=await workspaceRequest<WorkspaceTask>('/tasks/'+encodeURIComponent(task.id))
+    if(stopped)return
+    if(!activeTask(next)){
+     if(next.error)setError(next.error)
+     else if(next.status==='completed'){
+      const found=await workspaceRequest<Opportunity>('/jobs/'+id)
+      if(stopped)return
+      setJob(found);setNotice(task.kind==='greeting'?'草稿已生成，可在下方编辑和复制。':'分析已更新。')
+      if(task.kind==='greeting'){setDraft(String(next.result?.greeting_text||found.analysis?.greeting_text||''));draftBox.current?.scrollIntoView({behavior:'smooth',block:'center'})}
+      updated()
+     }
+    }
+    if(!stopped)setTask(next)
+   }catch(e){if(!stopped){setError(String(e));setTask({...task})}}
+  },1800)
+  return()=>{stopped=true;clearTimeout(timer)}
+ },[task,id])
+ function open(kind:Action){setError('');setNote(job?.note||'');setNextStage(job?.stage||'new');setAction(kind)}
+ async function confirm(){
+  if(!job||!action)return
+  setSaving(true);setError('');setNotice('')
+  try{
+   if(action==='analyze'||action==='greeting'){
+    const t=await workspaceRequest<{task_id:string}>('/'+action,{method:'POST',body:JSON.stringify({job_id:id,force:action==='analyze'?!!analysis:!!draft})})
+    if(alive.current)setTask({id:t.task_id,kind:action,status:'pending',progress:0,total:1,created_at:''})
+   }else{
+    const patch=action==='note'?{note}:{stage:nextStage}
+    await workspaceRequest('/jobs/'+id,{method:'PATCH',body:JSON.stringify(patch)})
+    if(alive.current){setJob({...job,...patch});setNotice('已保存');updated()}
+   }
+   if(alive.current)setAction(null)
+  }catch(e){if(alive.current)setError(String(e))}finally{if(alive.current)setSaving(false)}
+ }
+ return <section className="surface job-detail" aria-label="岗位详情">
+  <div className="job-toolbar">
+   <button className="mobile-back-list" onClick={close}>← 列表</button>
+   <h2 className="job-toolbar-title" title={job?.title}>{job?.title||'正在读取…'}</h2>
+   <div className="job-toolbar-actions">{(Object.keys(labels) as Action[]).map(kind=><button key={kind} disabled={!job||busy} className={kind==='analyze'&&job?.analysis_freshness==='current'?'analyzed-action':undefined} title={kind==='analyze'&&job?.analysis_freshness==='current'?'已有当前分析，点击可重新分析':undefined} onClick={()=>open(kind)}>{kind==='analyze'&&job?.analysis_freshness==='current'?'已分析':kind==='stage'&&job?stages[job.stage]||labels[kind]:labels[kind]}</button>)}</div>
+  </div>
+  {error&&!action&&<p className="feedback error" role="alert">{error}</p>}
+  {notice&&<p className="feedback" role="status">{notice}</p>}
+  {task&&activeTask(task)&&<div className="feedback task-inline" role="status"><span>{task.kind==='analyze'?'岗位分析':'沟通草稿'}{task.status==='pending'?'等待评分队列…':'正在生成…'}</span><button onClick={async()=>{try{const t=await workspaceRequest<WorkspaceTask>('/tasks/'+encodeURIComponent(task.id)+'/cancel',{method:'POST'});if(alive.current)setTask(t)}catch(e){if(alive.current)setError(String(e))}}}>取消任务</button></div>}
+  {!job?<p>正在读取岗位…</p>:<>
+   <div className="job-meta-compact"><strong className="salary">{job.salary}</strong>{facts(job.company,job.city)&&<span>{facts(job.company,job.city)}</span>}<span>{facts(job.experience,job.education)}</span>{job.collected_at&&<small className="muted">采集：{displayTime(job.collected_at)}</small>}{/^https?:\/\//i.test(job.url)&&<a className="text-link" href={job.url} target="_blank" rel="noreferrer">原始岗位 ↗</a>}</div>
+   {!!job.note&&<p className="job-note">备注：{job.note}</p>}
+   <JobFacts job={job}/>
+   {analysis&&<section className="job-analysis"><h3>匹配分析 <strong>{Math.round(analysis.overall_score*100)} / 100</strong></h3><p className="muted">{job.analysis_freshness==='current'?'基于当前岗位与档案':'档案或输入已变化，请重新分析'} / {displayTime(analysis.created_at)}</p><p className="job-description">{analysis.suggestion}</p><ScoreBreakdown json={analysis.scores_json}/></section>}
+   <hr/><h3>岗位原文</h3><p className="job-description">{job.description||'尚未采集岗位描述，请查看原始页面。'}</p>
+   <hr/><section className="draft-section"><h3>沟通草稿</h3><p className="muted">点击顶部“准备沟通”生成，在这里编辑后复制。</p><textarea aria-label="沟通草稿" ref={draftBox} rows={7} value={draft} onChange={e=>setDraft(e.target.value)} placeholder="尚未生成草稿"/><button disabled={!draft} onClick={async()=>{try{await navigator.clipboard.writeText(draft);setNotice('草稿已复制')}catch{setError('复制失败，请选择文本手动复制。')}}}>复制草稿</button></section>
+  </>}
+  <dialog ref={dialog} className="job-action-dialog" onCancel={e=>{if(saving)e.preventDefault();else setAction(null)}} onClose={()=>setAction(null)}>
+   <form onSubmit={e=>{e.preventDefault();void confirm()}}>
+    <div className="dialog-heading"><h2>{action?labels[action]:''}</h2><button type="button" aria-label="关闭弹窗" disabled={saving} onClick={()=>setAction(null)}>×</button></div>
+    <p className="muted">{job?.title}</p>
+    {action==='analyze'&&<p>{analysis?(job?.analysis_freshness==='current'?'已有当前档案的分析结果，再次分析将重新调用模型。':'已有分析已过期，将按最新档案重新分析。'):'将根据已保存的简历与偏好分析这个岗位。'}</p>}
+    {action==='greeting'&&<><h3>准备草稿</h3><p>{draft?'已有草稿；生成新内容将覆盖当前编辑区。':'根据当前分析生成可编辑的沟通文案，不自动发送。'}</p>{job?.analysis_freshness!=='current'&&<p className="feedback">请先完成当前档案的岗位分析，再生成草稿。</p>}<h3>发送沟通</h3><p className="muted">当前扩展的发送通道尚未验证收件人与发送结果。可先复制草稿，到原始岗位核对后发送。</p><button type="button" disabled title="需完成收件人绑定及发送结果验证">直接发送（待接通）</button></>}
+    {action==='note'&&<label>备注<textarea autoFocus rows={5} value={note} onChange={e=>setNote(e.target.value)} /></label>}
+    {action==='stage'&&<label>求职阶段<select value={nextStage} onChange={e=>setNextStage(e.target.value as Stage)}>{Object.entries(stages).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>}
+    {error&&<p className="feedback error" role="alert">{error}</p>}
+    <div className="dialog-footer"><button type="button" disabled={saving} onClick={()=>setAction(null)}>取消</button><button className="primary-button" disabled={saving||(action==='greeting'&&job?.analysis_freshness!=='current')}>{saving?'处理中…':action==='analyze'?'确认分析':action==='greeting'?'生成草稿':'保存'}</button></div>
+   </form>
+  </dialog>
+ </section>
 }

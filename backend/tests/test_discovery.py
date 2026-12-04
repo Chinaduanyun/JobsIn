@@ -26,9 +26,73 @@ class DiscoveryTests(unittest.IsolatedAsyncioTestCase):
         for p in reversed(self.patches):p.stop()
         await test_workflow.WorkflowTests.asyncTearDown(self)
 
-    async def make_run(self):
+    async def make_run(self, mode='existing'):
         with patch.object(discovery.extension_bridge.__class__,'connected',property(lambda _:True)),patch.object(discovery.boss_browser.__class__,'logged_in',property(lambda _:True)):
-            return await discovery.create(RunCreate())
+            return await discovery.create(RunCreate(mode=mode))
+
+    async def test_existing_all_saved_without_browser(self):
+        async with self.sessions() as s:
+            pref=await s.get(SystemConfig,'workspace_preferences');pref.value='{}'
+            s.add_all([Job(title='x',company='x',description='details') for _ in range(36)])
+            await s.commit()
+        run=await discovery.create(RunCreate())
+        self.assertEqual(discovery.serialize(run)['mode'],'existing')
+        with patch.object(discovery,'get_scraper',side_effect=AssertionError('browser forbidden')), patch.object(discovery,'supplement',side_effect=AssertionError('details forbidden')):
+            runner=asyncio.create_task(discovery.execute(run.id))
+            try:
+                for _ in range(300):
+                    await asyncio.sleep(.01)
+                    r=await discovery.refresh(run.id)
+                    if r.status=='analyzing':break
+                self.assertEqual(len(json.loads(r.work_ids)),36)
+                self.assertEqual(json.loads(r.collection_ids),[])
+                await discovery.cancel(run.id)
+                await asyncio.wait_for(runner,2)
+            finally:
+                runner.cancel()
+                await asyncio.gather(runner,return_exceptions=True)
+
+    async def test_parallel_bounded_claim_cancel_and_publication(self):
+        from unittest.mock import AsyncMock
+        async with self.sessions() as s:
+            s.add(SystemConfig(key='ai_concurrency',value='2'))
+            jobs=[Job(title='x',company='x',description='details') for _ in range(5)]
+            s.add_all(jobs);await s.commit()
+            for job in jobs:await s.refresh(job)
+        tasks=[await work_queue.enqueue('analyze',j.id) for j in jobs]
+        duplicates=await asyncio.gather(*[work_queue.enqueue('analyze',jobs[0].id) for _ in range(5)])
+        self.assertEqual({t.id for t in duplicates},{tasks[0].id})
+        entered=asyncio.Event();release=asyncio.Event();calls=[];active=0;peak=0
+        async def fake(job_id,persist=False):
+            nonlocal active,peak
+            calls.append(job_id);active+=1;peak=max(peak,active)
+            if active==2:entered.set()
+            try:
+                await release.wait()
+                return JobAnalysis(job_id=job_id,overall_score=.8)
+            finally:active-=1
+        with patch.object(work_queue.ai_service,'analyze_job',side_effect=fake):
+            await work_queue.start()
+            try:
+                await asyncio.wait_for(entered.wait(),3)
+                self.assertEqual(peak,2)
+                self.assertEqual(len(calls),2)
+                await work_queue.cancel(tasks[0].id)
+                release.set()
+                for _ in range(300):
+                    await asyncio.sleep(.01)
+                    async with self.sessions() as s:
+                        rows=(await s.execute(select(WorkTask))).scalars().all()
+                    if all(t.status not in ('pending','running') for t in rows):break
+                self.assertEqual(len(calls),5)
+                self.assertEqual(len(set(calls)),5)
+                self.assertLessEqual(peak,2)
+                async with self.sessions() as s:
+                    self.assertEqual((await s.get(WorkTask,tasks[0].id)).status,'cancelled')
+                    self.assertEqual(len((await s.execute(select(JobAnalysis))).scalars().all()),4)
+            finally:
+                release.set()
+                await work_queue.stop()
 
     def test_normalization_and_screening(self):
         job=Job(title='Python',company='x',salary='15-25K·14薪',city='杭州',description='支持远程办公')
@@ -37,23 +101,39 @@ class DiscoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(info['structured']['salary_max'],25000)
         self.assertEqual(info['structured']['months'],14)
         self.assertEqual(info['screening']['status'],'review')
-        for salary in ['30-50万/年','500-800元/天','面议']:
+        for salary in ['20-30万','30-50万/年','500-800元/天','面议']:
             job.salary=salary
             self.assertIsNone(enrich(job,{})['structured']['salary_min'])
+        job.description='负责开发与测试'
+        self.assertEqual(enrich(job,{'remote_only':True})['screening']['unknowns'],[])
         job.salary='1.5-2万/月';job.description='必须到岗'
         self.assertEqual(enrich(job,{'remote_only':True})['screening']['status'],'excluded')
+        self.assertEqual(enrich(job,{})['structured']['salary_min'],15000)
+        for description in ['不支持远程面试，入职后支持远程办公','非必须到岗，支持远程办公']:
+            job.description=description
+            self.assertNotEqual(enrich(job,{'remote_only':True})['screening']['status'],'excluded')
         job.city='上海'
         self.assertEqual(enrich(job,{'city':'杭州'})['screening']['status'],'excluded')
         self.assertEqual(enrich(job,{'exclude_keywords':'Python'})['screening']['status'],'excluded')
         job.city='';job.description='';job.salary='面议'
         self.assertNotEqual(enrich(job,{'remote_only':True,'city':'杭州','salary_min':30000})['screening']['status'],'excluded')
 
+    async def test_cancelled_run_cannot_be_reactivated(self):
+        run=await self.make_run()
+        await discovery.cancel(run.id)
+        await discovery.execute(run.id)
+        current=await discovery.refresh(run.id)
+        self.assertEqual(current.status,'cancelled')
+        async with self.sessions() as s:
+            self.assertEqual((await s.execute(select(CollectionTask))).scalars().all(),[])
+
     async def test_prerequisites_quotas_concurrency_and_shapes(self):
         response=await self.client.post('/api/discovery/runs',json={'max_pages':3})
         self.assertEqual(response.status_code,422)
         for payload in [{'keywords':['a','b','c','d']},{'target_new_jobs':21}]:
             self.assertEqual((await self.client.post('/api/discovery/runs',json=payload)).status_code,422)
-        self.assertEqual((await self.client.post('/api/discovery/runs',json={})).status_code,400)
+        self.assertEqual((await self.client.post('/api/discovery/runs',json={'mode':'collect'})).status_code,400)
+        self.assertEqual((await self.client.post('/api/discovery/runs',json={'mode':'invalid'})).status_code,422)
         run=await self.make_run()
         self.assertEqual(discovery.serialize(run)['keywords'],['Python','API'])
         with self.assertRaisesRegex(ValueError,'运行中'):await self.make_run()
@@ -153,7 +233,7 @@ class DiscoveryTests(unittest.IsolatedAsyncioTestCase):
         finally:await discovery.stop()
 
     async def test_sequential_collections_total_budget_and_wait_for_ai(self):
-        run=await self.make_run()
+        run=await self.make_run('collect')
         class Scraper:
             def resolve_city_code(self,city):return 'test'
             async def run_task(inner,task_id):

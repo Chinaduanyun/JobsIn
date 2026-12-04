@@ -248,6 +248,8 @@ async def analyze_job(job_id: int, before_save=None, persist=True) -> JobAnalysi
         prompt += '\n求职偏好（未知信息不得推断为满足）：\n' + (prefs.value if prefs else '{}')
         if not job.description.strip():
             raise ValueError("岗位描述为空，请先在 Boss 岗位详情页重新采集")
+        # Return the read connection before the long network request.
+        await session.close()
         raw = await _chat(prompt)
         parsed = _parse_analysis_json(raw)
         if not isinstance(parsed, dict):
@@ -319,6 +321,7 @@ async def generate_greeting(job_id: int, before_save=None, persist=True) -> str:
             resume=resume.content[:2000],
         )
 
+        await session.close()
         greeting = await _chat(
             prompt,
             system_prompt=GREETING_SYSTEM_PROMPT,
@@ -345,6 +348,7 @@ async def suggest_keywords(resume_id: int) -> list[dict]:
             raise ValueError(f"简历 {resume_id} 不存在")
 
         prompt = KEYWORDS_PROMPT.format(resume=resume.content[:4000])
+        await session.close()
         raw = await _chat(prompt)
         parsed = _parse_analysis_json(raw)
         if not isinstance(parsed, dict) or not isinstance(parsed.get('keywords'), list):

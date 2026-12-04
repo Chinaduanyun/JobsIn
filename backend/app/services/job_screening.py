@@ -18,7 +18,7 @@ def enrich(job, prefs):
     # Only explicit monthly K/万 ranges; never infer annual or daily pay.
     match = re.fullmatch(r'(\d+(?:\.\d+)?)\s*([kK万]?)\s*[-~至–]\s*(\d+(?:\.\d+)?)\s*([kK万])(?:\s*[/／]月)?(?:\s*[·•*xX]\s*(\d+)薪)?', raw)
     low = high = months = None
-    if match:
+    if match and ('万' not in raw or re.search(r'[/／]月', raw)):
         a, u, b, v, m = match.groups()
         low = float(a) * (10000 if (u or v) == '万' else 1000)
         high = float(b) * (10000 if v == '万' else 1000)
@@ -41,7 +41,8 @@ def enrich(job, prefs):
     for term in terms(prefs.get('exclude_keywords', '')):
         if term.lower() in text: reasons.append('包含排除关键词: ' + term)
     if prefs.get('remote_only'):
-        if re.search(r'不支持远程|非远程|必须到岗|仅限现场|on[- ]site only|no remote', text): reasons.append('明确不支持远程')
-        elif not re.search(r'远程|remote', text): unknowns.append('远程安排未知')
+        negative = re.search(r'不支持远程(?:办公|工作)|不允许远程(?:办公|工作)|(?<!非)(?<!不)必须到岗|仅限现场办公|on[- ]site only|no remote work', text)
+        positive = re.search(r'(?<!不)支持远程(?:办公|工作)|可远程(?:办公|工作)|非必须到岗', text)
+        if negative and not positive: reasons.append('明确不支持远程')
     if not job.description.strip(): unknowns.append('岗位详情不完整')
     return {'structured': structured, 'screening': {'status': 'excluded' if reasons else ('review' if unknowns else 'eligible'), 'reasons': reasons, 'unknowns': unknowns}}
