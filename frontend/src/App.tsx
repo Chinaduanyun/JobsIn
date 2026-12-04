@@ -1,6 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
 import AppLayout from '@/components/layout/AppLayout'
 import TodayPage from '@/pages/TodayPage'
+import InboxPage from '@/pages/InboxPage'
 import WorkspacePage from '@/pages/WorkspacePage'
 import ProfilePage from '@/pages/ProfilePage'
 import SettingsPage from '@/pages/SettingsPage'
@@ -16,6 +17,7 @@ function App() {
         <Route path="/preview" element={<WorkspacePreview />} />
         <Route element={<AppLayout />}>
           <Route path="/" element={<TodayPage />} />
+          <Route path="/messages" element={<InboxPage />} />
           <Route path="/jobs" element={<WorkspacePage />} />
           <Route path="/pipeline" element={<WorkspacePage pipeline />} />
           <Route path="/profile" element={<ProfilePage />} />

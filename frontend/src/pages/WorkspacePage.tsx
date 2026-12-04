@@ -4,6 +4,7 @@ import {workspaceRequest,stages,activeTask,type Stage,type WorkspaceJob,type Wor
 import JobFacts, {ScoreBreakdown} from '@/components/JobFacts'
 import type {Opportunity} from '@/lib/discovery'
 import {facts,displayTime} from '@/lib/display'
+import {ExistingBossChat} from '@/components/ExistingBossChat'
 import './job-actions.css'
 
 export default function WorkspacePage({pipeline=false}:{pipeline?:boolean}){
@@ -104,7 +105,7 @@ function JobPanel({id,seed,close,updated}:{id:number;seed?:WorkspaceJob;close:()
     <div className="dialog-heading"><h2>{action?labels[action]:''}</h2><button type="button" aria-label="关闭弹窗" disabled={saving} onClick={()=>setAction(null)}>×</button></div>
     <p className="muted">{job?.title}</p>
     {action==='analyze'&&<p>{analysis?(job?.analysis_freshness==='current'?'已有当前档案的分析结果，再次分析将重新调用模型。':'已有分析已过期，将按最新档案重新分析。'):'将根据已保存的简历与偏好分析这个岗位。'}</p>}
-    {action==='greeting'&&<><h3>准备草稿</h3><p>{draft?'已有草稿；生成新内容将覆盖当前编辑区。':'根据当前分析生成可编辑的沟通文案，不自动发送。'}</p>{job?.analysis_freshness!=='current'&&<p className="feedback">请先完成当前档案的岗位分析，再生成草稿。</p>}<h3>发送沟通</h3><p className="muted">当前扩展的发送通道尚未验证收件人与发送结果。可先复制草稿，到原始岗位核对后发送。</p><button type="button" disabled title="需完成收件人绑定及发送结果验证">直接发送（待接通）</button></>}
+    {action==='greeting'&&<><h3>准备草稿</h3><p>{draft?'已有草稿；生成新内容将覆盖当前编辑区。':'根据当前分析生成可编辑的沟通文案，不自动发送。'}</p>{job?.analysis_freshness!=='current'&&<p className="feedback">请先完成当前档案的岗位分析，再生成草稿。</p>}{job?.platform==='boss'&&<ExistingBossChat key={id} jobId={id} disabled={saving}/>}</>}
     {action==='note'&&<label>备注<textarea autoFocus rows={5} value={note} onChange={e=>setNote(e.target.value)} /></label>}
     {action==='stage'&&<label>求职阶段<select value={nextStage} onChange={e=>setNextStage(e.target.value as Stage)}>{Object.entries(stages).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>}
     {error&&<p className="feedback error" role="alert">{error}</p>}

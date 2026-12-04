@@ -3,24 +3,84 @@
 import argparse
 import json
 import os
+from pathlib import Path
+import re
+import stat
 import sys
+from urllib.parse import urlencode, urlsplit
 import urllib.error
 import urllib.request
 
 BASE=os.environ.get('JOBSIN_URL','http://127.0.0.1:27788').rstrip('/')
 
-def api(path,method='GET',body=None):
-    request=urllib.request.Request(BASE+'/api/'+path,data=json.dumps(body).encode() if body is not None else None,headers={'Content-Type':'application/json'},method=method)
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def inbox_key():
     try:
-        with urllib.request.urlopen(request,timeout=30) as response:return json.load(response)
+        path = Path(__file__).resolve().parent / 'backend/data/workspace.key'
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise ValueError()
+            key = handle.read(66).strip()
+        if re.fullmatch(r'[0-9a-f]{64}', key):
+            return key
+    except (OSError, ValueError):
+        pass
+    raise RuntimeError('无法读取仅所有者可访问的本机 workspace.key。')
+
+
+def api(path,method='GET',body=None):
+    headers = {'Content-Type':'application/json'}
+    opener = urllib.request.urlopen
+    if path == 'inbox' or path.startswith('inbox/'):
+        url = urlsplit(BASE)
+        if (url.scheme != 'http' or url.hostname not in ('localhost','127.0.0.1','::1') or
+                url.username is not None or url.path or url.query or url.fragment):
+            raise RuntimeError('消息 API 仅允许直接访问本机 HTTP 工作台。')
+        headers['X-JobsIn-Workspace'] = inbox_key()
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect()).open
+    request=urllib.request.Request(BASE+'/api/'+path,data=json.dumps(body).encode() if body is not None else None,headers=headers,method=method)
+    try:
+        with opener(request,timeout=30) as response:return json.load(response)
     except urllib.error.HTTPError as error:
         try:message=json.load(error).get('detail','请求失败')
         except Exception:message='请求失败'
+        credential = headers.get('X-JobsIn-Workspace')
+        if credential:
+            message = str(message).replace(credential, '[redacted]')
         raise RuntimeError(f'{error.code}: {message}') from None
     except urllib.error.URLError:
         raise RuntimeError('LOCAL_SERVICE_UNAVAILABLE: 请先运行 python start.py') from None
 
+def inbox_conversation(args):
+    return api('inbox/conversation?' + urlencode({'conversation_id': args['conversation_id']}))
+
+
+def inbox_read(args):
+    conversation = inbox_conversation(args)
+    snap = conversation['snapshot']
+    if snap:
+        snap = {k: snap[k] for k in ('messages', 'anchor', 'complete')}
+    return {'summary': conversation['summary'], 'snapshot': snap}
+
+
+def inbox_draft(args):
+    conversation = inbox_conversation(args)
+    snap = conversation['snapshot']
+    if not snap or not conversation['review_token']:
+        raise RuntimeError('请先在本机消息界面同步并读取此会话。')
+    return api('inbox/reply-draft', 'POST', {'conversation_id': snap['conversation_id'],
+        'anchor': snap['anchor'], 'review_token': conversation['review_token']})
+
+
 TOOLS={
+ 'inbox_list':('读取本地 BOSS 消息列表，不触发浏览器',{},lambda a:api('inbox')),
+ 'inbox_read':('读取已同步的本地会话，不触发浏览器',{'conversation_id':{'type':'string'}},inbox_read),
+ 'inbox_draft':('用当前简历、偏好和已读会话生成草稿；不发送',{'conversation_id':{'type':'string'}},inbox_draft),
  'discovery_start':('默认分析全部已有岗位并推荐；只有显式mode=collect才采集新岗位，不发送消息',{'mode':{'type':'string','enum':['existing','collect']},'keywords':{'type':'array','items':{'type':'string'},'maxItems':3},'city':{'type':'string'},'analyze_existing':{'type':'boolean'}},lambda a:api('discovery/runs','POST',a)),
  'discovery_list':('查看自动发现进度',{},lambda a:api('discovery/runs')),
  'discovery_cancel':('停止指定发现任务及其拥有的评分任务',{'run_id':{'type':'string'}},lambda a:api('discovery/runs/'+a['run_id']+'/cancel','POST',{})),
@@ -35,7 +95,7 @@ TOOLS={
  'collection_create':('创建采集计划，不自动启动',{'keyword':{'type':'string'},'city':{'type':'string'},'max_pages':{'type':'integer','minimum':1}},lambda a:api('tasks','POST',a)),
  'collection_start':('在已登录的Chrome执行采集，不投递',{'task_id':{'type':'integer'}},lambda a:api('tasks/'+str(a['task_id'])+'/start','POST',{})),
 }
-REQUIRED={'discovery_cancel':['run_id'],'job_analyze':['job_id'],'greeting_generate':['job_id'],'task_inspect':['task_id'],'task_cancel':['task_id'],'job_set_stage':['job_id','stage'],'collection_create':['keyword'],'collection_start':['task_id']}
+REQUIRED={'inbox_read':['conversation_id'],'inbox_draft':['conversation_id'],'discovery_cancel':['run_id'],'job_analyze':['job_id'],'greeting_generate':['job_id'],'task_inspect':['task_id'],'task_cancel':['task_id'],'job_set_stage':['job_id','stage'],'collection_create':['keyword'],'collection_start':['task_id']}
 
 def mcp():
     for line in sys.stdin:
@@ -45,7 +105,7 @@ def mcp():
             if ident is None:continue
             if method=='initialize':result={'protocolVersion':'2024-11-05','capabilities':{'tools':{}},'serverInfo':{'name':'jobsin','version':'2.0.0'}}
             elif method=='ping':result={}
-            elif method=='tools/list':result={'tools':[{'name':name,'description':desc,'inputSchema':{'type':'object','properties':props,'required':REQUIRED.get(name,[]),'additionalProperties':False},'annotations':{'readOnlyHint':name in ('workspace_status','jobs_list','task_inspect')}} for name,(desc,props,_) in TOOLS.items()]}
+            elif method=='tools/list':result={'tools':[{'name':name,'description':desc,'inputSchema':{'type':'object','properties':props,'required':REQUIRED.get(name,[]),'additionalProperties':False},'annotations':{'readOnlyHint':name in ('workspace_status','jobs_list','task_inspect','inbox_list','inbox_read')}} for name,(desc,props,_) in TOOLS.items()]}
             elif method=='tools/call':
                 name=params['name'];args=params.get('arguments',{})
                 if name not in TOOLS:raise ValueError('Unknown tool')
@@ -61,15 +121,20 @@ def mcp():
 
 def main():
     parser=argparse.ArgumentParser(description='JobsIn 本地工作台 CLI（不会自动发送求职消息）')
-    parser.add_argument('command',choices=['doctor','status','jobs','analyze','greeting','tasks','collect','mcp'])
+    parser.add_argument('command',choices=['doctor','status','jobs','analyze','greeting','tasks','collect','inbox','mcp'])
     parser.add_argument('action',nargs='?')
     parser.add_argument('--json',action='store_true');parser.add_argument('--job-id',type=int);parser.add_argument('--task-id');parser.add_argument('--keyword',default='');parser.add_argument('--city',default='杭州');parser.add_argument('--stage');parser.add_argument('--force',action='store_true')
+    parser.add_argument('--conversation-id')
     args=parser.parse_args()
     if args.command=='mcp':
         if args.action!='serve':parser.error('使用 jobsin mcp serve')
         return mcp()
     try:
-        if args.command in ('status','doctor'):result=api('workspace/status')
+        if args.command=='inbox':
+            if args.action not in ('list','read','draft'):parser.error('inbox list、read 或 draft')
+            if args.action!='list' and not args.conversation_id:parser.error('需要 --conversation-id')
+            result=TOOLS['inbox_'+args.action][2]({'conversation_id':args.conversation_id})
+        elif args.command in ('status','doctor'):result=api('workspace/status')
         elif args.command=='jobs':
             if args.action not in (None,'list'):parser.error('使用 jobsin jobs list')
             result=TOOLS['jobs_list'][2]({k:v for k,v in {'keyword':args.keyword,'stage':args.stage}.items() if v})
