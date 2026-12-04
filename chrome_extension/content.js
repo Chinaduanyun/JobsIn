@@ -158,8 +158,8 @@ function initAssistantLifecycle() {
 
 async function restoreAssistantState() {
   return new Promise((resolve) => {
-    chrome.storage.local.get([ASSISTANT_STORAGE_KEY], (result) => {
-      const saved = result[ASSISTANT_STORAGE_KEY];
+    chrome.runtime.sendMessage({action: 'assistant_state_read'}, (saved) => {
+      if (chrome.runtime.lastError) { resolve(); return; }
       if (saved?.position) {
         assistantState.position = normalizePosition(saved.position);
       }
@@ -174,12 +174,8 @@ async function restoreAssistantState() {
 function persistAssistantState() {
   clearTimeout(persistAssistantStateTimer);
   persistAssistantStateTimer = setTimeout(() => {
-    chrome.storage.local.set({
-      [ASSISTANT_STORAGE_KEY]: {
-        position: assistantState.position,
-        hidden: assistantState.uiState === 'hidden',
-      },
-    });
+    chrome.runtime.sendMessage({action: 'assistant_state_write', position: assistantState.position,
+      hidden: assistantState.uiState === 'hidden'}).catch(() => {});
   }, 80);
 }
 
@@ -865,16 +861,9 @@ async function generateGreetingFromPage() {
     if (!payload.url) throw new Error('未提取到岗位链接');
     if (!payload.description) throw new Error('未提取到岗位描述，请等待页面完全加载后重试');
 
-    const response = await apiFetch('/api/extension/generate-greeting', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      throw new Error(result.detail || '生成沟通文案失败');
-    }
+    const reply = await sendRuntimeMessage({action: 'page_greeting', payload});
+    if (!reply?.ok) throw new Error(reply?.error || '生成沟通文案失败');
+    const result = reply.data;
 
     assistantState.greeting = result.greeting_text || '';
     assistantState.jobId = result.job_id || null;

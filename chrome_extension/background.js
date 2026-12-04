@@ -22,12 +22,22 @@ let tabId = null; // 采集用的标签页
 let activeApiBase = API_BASES[0];
 let lastBackendSeenAt = 0;
 let pendingResultReports = [];
+const restrictLocalStorage = chrome.storage.local.setAccessLevel({accessLevel: 'TRUSTED_CONTEXTS'});
+restrictLocalStorage.catch(() => {}); // Bridge requests fail closed if storage cannot be restricted.
+const BRIDGE_PATHS = new Set(['/api/extension/command', '/api/extension/result', '/api/extension/heartbeat']);
 
 function getApiBaseCandidates() {
   return [activeApiBase, ...API_BASES.filter(base => base !== activeApiBase)];
 }
 
 async function apiFetch(path, options = {}) {
+  if (BRIDGE_PATHS.has(path)) {
+    await restrictLocalStorage;
+    const { bridgePairing } = await chrome.storage.local.get('bridgePairing');
+    if (!bridgePairing) throw new Error('请在扩展弹窗输入本机扩展配对密钥。');
+    options = {...options, headers: {...options.headers, 'X-JobsIn-Extension': bridgePairing.key,
+      'X-JobsIn-Extension-Id': chrome.runtime.id, 'X-JobsIn-Extension-Session': bridgePairing.session}};
+  }
   let lastError = null;
 
   for (const base of getApiBaseCandidates()) {
@@ -37,6 +47,7 @@ async function apiFetch(path, options = {}) {
     try {
       const response = await fetch(`${base}${path}`, {
         ...options,
+        redirect: 'error',
         signal: controller.signal,
       });
       clearTimeout(timeoutId);
@@ -237,6 +248,12 @@ async function executeCommand(cmd) {
       case 'navigate_and_extract_detail':
         result = await handleExtractDetail(cmd);
         break;
+      case 'bound_chat_inbox_list':
+      case 'bound_chat_inbox_open':
+      case 'bound_chat_snapshot':
+      case 'bound_chat_send':
+        result = await handleBoundChat(cmd);
+        break;
       case 'apply_job':
         result = { success: false, error: '自动发送尚未通过收件人与回执验证，请在岗位页面手动发送。' };
         break;
@@ -263,6 +280,26 @@ async function executeCommand(cmd) {
     console.error('[JobsIn] 报告结果失败，已加入重试队列:', err);
     await enqueuePendingResult(report);
   }
+}
+
+// executeCommand is awaited under the same pollInFlight guard as collection.
+async function handleBoundChat(cmd) {
+  const tabs = (await chrome.tabs.query({url: 'https://www.zhipin.com/web/geek/chat*'}))
+    .filter(tab => /^https:\/\/www\.zhipin\.com\/web\/geek\/chat(?:[?#]|$)/.test(tab.url));
+  const tab = tabs[0];
+  if (tabs.length !== 1 || tab.pendingUrl || tab.status !== 'complete' ||
+      (['bound_chat_send', 'bound_chat_inbox_open'].includes(cmd.type) && (tab.id !== cmd.expected?.tab_id || tab.url !== cmd.expected?.url))) {
+    return { success: true, data: {status: 'failed', error: '请只保留一个已打开并加载完成的 BOSS 聊天标签页。'} };
+  }
+  const result = await sendToContent(tab.id, {action: cmd.type, command: cmd});
+  const after = await chrome.tabs.get(tab.id);
+  if (after.url !== tab.url || after.pendingUrl || after.status !== 'complete') {
+    return {success: false, error: '操作期间聊天标签页发生变化，无法核实结果。'};
+  }
+  if (['bound_chat_snapshot', 'bound_chat_inbox_list', 'bound_chat_inbox_open'].includes(cmd.type) && result?.success && result.data?.document_id) {
+    return {success: true, data: {...result.data, tab_id: tab.id}};
+  }
+  return result;
 }
 
 // ── 确保采集标签页存在 ────────────────────────
@@ -633,6 +670,26 @@ function setMode(mode) {
 // ── 消息处理 (来自 popup) ────────────────────
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message.action === 'page_greeting') {
+    if (sender.id !== chrome.runtime.id || !sender.tab || sender.frameId !== 0 ||
+        !/^https:\/\/www\.zhipin\.com\/job_detail\//.test(sender.url || '') ||
+        sender.url !== message.payload?.url) {sendResponse({ok:false,error:'请在当前岗位详情页生成草稿'});return;}
+    apiFetch('/api/extension/generate-greeting', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(message.payload)})
+      .then(async response => {const data=await response.json();sendResponse(response.ok?{ok:true,data}:{ok:false,error:data.detail});})
+      .catch(()=>sendResponse({ok:false,error:'本地服务未返回草稿'}));
+    return true;
+  }
+  if (sender.id === chrome.runtime.id && sender.tab && (message.action === 'assistant_state_read' || message.action === 'assistant_state_write')) {
+    const key = 'floatingAssistantUI';
+    if (message.action === 'assistant_state_read') {
+      chrome.storage.local.get(key).then(values => sendResponse(values[key] || {}), () => sendResponse({}));
+    } else {
+      const { x, y } = message.position || {};
+      chrome.storage.local.set({[key]: {position: Number.isFinite(x) && Number.isFinite(y) ? {x, y} : undefined,
+        hidden: message.hidden === true}}).then(() => sendResponse({ok: true}), () => sendResponse({ok: false}));
+    }
+    return true;
+  }
   if (message.action === 'get_status') {
     sendResponse(getStatus());
     return true;

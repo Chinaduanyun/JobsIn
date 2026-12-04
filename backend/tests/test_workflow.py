@@ -113,11 +113,14 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         response = await self.client.put('/api/workspace/profile', json={'name':'QA','content':'Python experience','preferences':{'city':'杭州'}})
         self.assertEqual(response.status_code,200,response.text)
         self.assertEqual((await self.client.get('/api/workspace/profile')).json()['preferences']['city'],'杭州')
-        await self.client.put('/api/config',json={'ai_api_key':'test-not-a-real-secret'})
+        with patch.object(app,'state',workspace_secret='a'*64):
+            response = await self.client.put('/api/config',json={'ai_api_key':'test-not-a-real-secret'}, headers={'X-JobsIn-Workspace':'a'*64})
+            self.assertEqual(response.status_code, 200)
         cfg=(await self.client.get('/api/config')).json()
         self.assertEqual(cfg['ai_api_key'],'')
         self.assertEqual(cfg['ai_key_configured'],'true')
-        await self.client.put('/api/config',json={'ai_api_key':''})
+        with patch.object(app,'state',workspace_secret='a'*64):
+            await self.client.put('/api/config',json={'ai_api_key':''}, headers={'X-JobsIn-Workspace':'a'*64})
         self.assertEqual((await self.client.get('/api/config')).json()['ai_key_configured'],'true')
         async with self.sessions() as session:
             job=Job(title='QA Python',company='Local test',description='test detail');session.add(job);await session.commit();await session.refresh(job)

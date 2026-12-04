@@ -1,0 +1,201 @@
+"""Local BOSS inbox; only UI actions read or select a browser conversation."""
+import json
+import time
+from typing import Literal
+from urllib.parse import urlsplit
+from uuid import uuid4
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field, StrictBool, ValidationError
+from sqlalchemy import case
+from sqlmodel import select
+
+from app.chat_models import ChatAttempt, InboxConversation
+from app.routes import chat
+
+router = APIRouter()
+
+
+class Summary(BaseModel):
+    conversation_id: str = Field(min_length=1, max_length=200)
+    recruiter_id: str = Field(min_length=1, max_length=200)
+    recruiter: str = Field(min_length=1, max_length=200)
+    company: str = Field(max_length=200)
+    sender: str = Field(max_length=200)
+    time: str = Field(max_length=100)
+    preview: str = Field(max_length=500)
+    anchor: str = Field(max_length=200)
+    direction: Literal['incoming', 'outgoing', 'unknown']
+    unread: StrictBool | None
+
+
+class Source(BaseModel):
+    tab_id: int = Field(ge=0)
+    document_id: str = Field(min_length=1, max_length=200)
+    url: str = Field(max_length=4096)
+
+
+class Listing(Source):
+    items: list[Summary] = Field(max_length=100)
+
+
+class Conversation(BaseModel):
+    conversation_id: str = Field(min_length=1, max_length=200)
+
+
+class DraftRequest(chat.Target):
+    job_id: int | None = Field(default=None, gt=0)
+
+
+class Batch(BaseModel):
+    consent: StrictBool
+    limit: int = Field(default=3, ge=1, le=3)
+
+
+def summary(row):
+    item = Summary.model_validate_json(row.summary)
+    return {**item.model_dump(), 'synced_at': row.synced_at, 'has_messages': bool(row.snapshot), 'in_latest_sync': bool(row.source),
+            'pending_reply': None if not item.anchor.strip() or item.direction == 'unknown' else item.direction == 'incoming'}
+
+
+@router.get('/inbox')
+async def list_inbox():
+    async with chat.async_session() as db:
+        rows = (await db.execute(select(InboxConversation).order_by(InboxConversation.synced_at.desc(), InboxConversation.position).limit(100))).scalars()
+        return [summary(row) for row in rows]
+
+
+@router.post('/inbox/sync')
+async def sync():
+    async with chat._lock:
+        session = chat.extension_bridge.extension_session
+        raw = await chat.browser_command('bound_chat_inbox_list', session)
+        try:
+            data = Listing.model_validate(raw)
+            url = urlsplit(data.url)
+            ids = {item.conversation_id for item in data.items}
+            if (url.scheme, url.netloc, url.path) != ('https', 'www.zhipin.com', '/web/geek/chat') or \
+                    len(ids) != len(data.items) or not all(x.strip() for i in data.items for x in (i.conversation_id, i.recruiter_id, i.recruiter)):
+                raise ValueError('invalid list identity')
+        except (ValidationError, ValueError):
+            raise HTTPException(409, '无法核实 BOSS 会话列表。') from None
+        source = json.dumps([Source.model_validate(raw).model_dump(), session], sort_keys=True)
+        now = time.time()
+        async with chat.async_session() as db:
+            # Sessions/rows no longer visible cannot be used for selection or preparation.
+            old = (await db.execute(select(InboxConversation).where(InboxConversation.source != ''))).scalars()
+            for row in old:
+                if row.conversation_id not in ids:
+                    item = Summary.model_validate_json(row.summary)
+                    item.direction, item.unread = 'unknown', None
+                    row.summary = item.model_dump_json()
+                    row.source = ''
+                    row.review_token = ''
+            for position, item in enumerate(data.items):
+                row = await db.get(InboxConversation, item.conversation_id)
+                if row and row.recruiter_id != item.recruiter_id:
+                    raise chat.stale()
+                if not row:
+                    row = InboxConversation(conversation_id=item.conversation_id, recruiter_id=item.recruiter_id,
+                                            summary=item.model_dump_json(), synced_at=now)
+                    db.add(row)
+                if row.snapshot:
+                    snap = chat.Snapshot.model_validate_json(row.snapshot)
+                    if not item.anchor or item.anchor != snap.anchor or item.direction != snap.messages[-1].direction:
+                        row.snapshot = ''
+                    if not row.snapshot or source != row.source:
+                        row.review_token = ''
+                row.summary, row.synced_at, row.source, row.position = item.model_dump_json(), now, source, position
+            await db.commit()
+        return await list_inbox()
+
+
+@router.get('/inbox/conversation')
+async def read(conversation_id: str):
+    async with chat.async_session() as db:
+        row = await db.get(InboxConversation, conversation_id)
+        if not row:
+            raise HTTPException(404, '未同步此会话。')
+        snap = chat.Snapshot.model_validate_json(row.snapshot) if row.snapshot else None
+        return {'summary': summary(row), 'snapshot': snap, 'review_token': row.review_token}
+
+
+@router.post('/inbox/open')
+async def open_conversation(data: Conversation):
+    async with chat._lock:
+        async with chat.async_session() as db:
+            row = await db.get(InboxConversation, data.conversation_id)
+            if not row or not row.source:
+                raise chat.stale()
+            source, session = json.loads(row.source)
+            session = tuple(session)
+            if session != chat.extension_bridge.extension_session:
+                raise chat.stale()
+            expected = {**source, 'conversation_id': row.conversation_id, 'recruiter_id': row.recruiter_id}
+            snap = chat.parse_snapshot(await chat.browser_command('bound_chat_inbox_open', session, expected=expected), readonly=True)
+            if any(getattr(snap, name) != expected[name] for name in expected):
+                raise chat.stale()
+            last = snap.messages[-1]
+            item = Summary.model_validate_json(row.summary)
+            if last.id != item.anchor:
+                item.sender = item.time = ''
+            item.sender = snap.recruiter if last.direction == 'incoming' else '我' if last.direction == 'outgoing' else item.sender
+            # Opening can affect BOSS's own read marker; only a subsequent list read can verify it.
+            item.unread = None
+            item.direction, item.anchor, item.preview = last.direction, last.id, last.text[:500]
+            row.snapshot, row.summary, row.review_token = snap.model_dump_json(), item.model_dump_json(), chat.digest(uuid4().hex)
+            await db.commit()
+        async with chat.async_session() as db:
+            attempt = (await db.execute(select(ChatAttempt).where(ChatAttempt.conversation_id == data.conversation_id,
+                ChatAttempt.status.in_(['sending', 'unknown', 'sent', 'failed'])).order_by(
+                    case((ChatAttempt.status.in_(['sending', 'unknown']), 0), else_=1),
+                    ChatAttempt.expires_at.desc()).limit(1))).scalars().first()
+        return {**await read(data.conversation_id), 'last_attempt': chat.public(attempt) if attempt else None}
+
+
+async def revision(data, session=None):
+    snap, _ = await chat.inbox_revision(data.conversation_id, data.review_token, session)
+    if snap.anchor != data.anchor:
+        raise chat.stale()
+    return snap
+
+
+@router.post('/inbox/reply-draft')
+async def draft(data: DraftRequest):
+    snap = await revision(data)
+    return await chat.prepare_draft(snap, data.job_id, lambda: revision(data), 'inbox')
+
+
+@router.post('/inbox/prepare-drafts')
+async def prepare(data: Batch):
+    if not data.consent:
+        raise HTTPException(422, '请明确同意本次草稿准备。')
+    async with chat.async_session() as db:
+        rows = (await db.execute(select(InboxConversation).where(InboxConversation.review_token != '')
+                                 .order_by(InboxConversation.synced_at.desc(), InboxConversation.position).limit(100))).scalars()
+        candidates = []
+        for row in rows:
+            snap = chat.Snapshot.model_validate_json(row.snapshot)
+            if snap.messages[-1].direction == 'incoming' and summary(row)['pending_reply'] is True:
+                candidates.append(DraftRequest(conversation_id=row.conversation_id, anchor=snap.anchor, review_token=row.review_token))
+            if len(candidates) >= data.limit:
+                break
+    results = []
+    for candidate in candidates:
+        try:
+            results.append({'conversation_id': candidate.conversation_id, 'anchor': candidate.anchor, 'draft': await draft(candidate)})
+        except HTTPException as error:
+            results.append({'conversation_id': candidate.conversation_id, 'anchor': candidate.anchor, 'error': error.detail})
+    return results
+
+
+@router.post('/inbox/send-preview')
+async def preview(data: chat.Preview):
+    async with chat._lock:
+        session = chat.extension_bridge.extension_session
+        if session is None:
+            raise chat.stale()
+        snap = await revision(data, session)
+        if await chat.current(session) != snap:
+            raise chat.stale()
+        return await chat.create_preview(0, data, snap, 'inbox')

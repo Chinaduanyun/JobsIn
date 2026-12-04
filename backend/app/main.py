@@ -2,14 +2,15 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
 from urllib.parse import urlsplit
 
 from app.database import init_db
-from app.routes import jobs, tasks, resumes, ai, browser, config, applications, extension, workspace
+from app.local_auth import WORKSPACE_ORIGINS, initialize, workspace_access
+from app.routes import jobs, tasks, resumes, ai, browser, config, applications, extension, workspace, chat, inbox
 from app.services import work_queue, discovery
 from app.routes import discovery as discovery_routes
 
@@ -24,7 +25,9 @@ logging.getLogger("app").setLevel(logging.DEBUG)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    initialize(app)
     await init_db()
+    await chat.recover()
     # Interrupt discovery-owned pending work before the shared queue can claim it.
     await discovery.start()
     await work_queue.start()
@@ -41,7 +44,7 @@ APP_VERSION = "1.6.6"
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://127.0.0.1:27788", "http://localhost:27788", "http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=sorted(WORKSPACE_ORIGINS),
     allow_origin_regex=r"chrome-extension://[a-p]{32}",
     allow_methods=["*"],
     allow_headers=["*"],
@@ -55,7 +58,7 @@ async def local_origin_guard(request: Request, call_next):
     origin = request.headers.get('origin')
     if request.url.path.startswith('/api/') and origin:
         parsed = urlsplit(origin)
-        local_ui = origin in {'http://localhost:27788', 'http://127.0.0.1:27788', 'http://localhost:5173', 'http://127.0.0.1:5173'}
+        local_ui = origin in WORKSPACE_ORIGINS
         extension_origin = parsed.scheme == 'chrome-extension' and len(parsed.netloc) == 32 and all(c in 'abcdefghijklmnop' for c in parsed.netloc)
         companion_origin = origin == 'https://www.zhipin.com' and request.url.path in {'/api/extension/companion-save', '/api/extension/generate-greeting'}
         if not (local_ui or extension_origin or companion_origin):
@@ -64,6 +67,8 @@ async def local_origin_guard(request: Request, call_next):
 
 
 # API 路由
+app.include_router(chat.router, prefix='/api', tags=['chat'], dependencies=[Depends(workspace_access)])
+app.include_router(inbox.router, prefix='/api', tags=['inbox'], dependencies=[Depends(workspace_access)])
 app.include_router(discovery_routes.router, prefix='/api/discovery', tags=['discovery'])
 app.include_router(workspace.router, prefix='/api/workspace', tags=['workspace'])
 app.include_router(jobs.router, prefix="/api/jobs", tags=["jobs"])
@@ -92,7 +97,9 @@ if frontend_dist.exists():
     @app.get("/{full_path:path}")
     async def serve_spa(request: Request, full_path: str):
         """SPA catch-all: 非 API 请求都返回 index.html"""
-        file_path = frontend_dist / full_path
+        file_path = (frontend_dist / full_path).resolve()
+        if not file_path.is_relative_to(frontend_dist.resolve()):
+            return JSONResponse({'detail':'Not found'}, status_code=404)
         if file_path.is_file():
             return FileResponse(file_path)
         return FileResponse(frontend_dist / "index.html")

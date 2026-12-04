@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
+from app.local_auth import extension_access
 from app.database import get_session
 from app.models import Job, JobAnalysis
 from app.services import ai_service
@@ -122,16 +123,16 @@ async def _get_or_create_job_from_page(
 
 
 @router.get("/command")
-async def get_command():
+async def get_command(identity=Depends(extension_access)):
     """扩展轮询：获取下一个待执行命令（long-poll，最多等5秒）"""
-    cmd = await extension_bridge.get_pending_command()
+    cmd = await extension_bridge.get_pending_command(identity)
     if cmd:
         return cmd
     return {}
 
 
 @router.post("/result")
-async def report_result(report: ResultReport):
+async def report_result(report: ResultReport, identity=Depends(extension_access)):
     """扩展报告：命令执行结果"""
     result = {
         "success": report.success,
@@ -139,13 +140,13 @@ async def report_result(report: ResultReport):
         "error": report.error,
         "security_check": report.security_check,
     }
-    disposition = extension_bridge.report_result(report.command_id, result)
+    disposition = extension_bridge.report_result(report.command_id, result, identity)
     return {"received": disposition == "received", "disposition": disposition}
 
 
 @router.post("/heartbeat")
-async def heartbeat(report: HeartbeatReport):
-    extension_bridge.heartbeat(report.logged_in)
+async def heartbeat(report: HeartbeatReport, identity=Depends(extension_access)):
+    extension_bridge.heartbeat(report.logged_in, identity)
     extension_bridge.extension_version = report.version[:32]
     d = report.diagnostics or {}
     logger.info('Session heartbeat: logged_in=%s probe=%s cookies=%s auth_names=%s value_present=%s', report.logged_in, str(d.get('version', 'legacy'))[:40], d.get('cookie_count'), [n for n in d.get('auth_cookie_names', []) if n in ('wt2','zp_at','token')], d.get('auth_value_present'))

@@ -4,6 +4,7 @@ from sqlmodel import select
 
 from app.database import get_session
 from app.models import SystemConfig
+from app.local_auth import workspace_access
 
 router = APIRouter()
 
@@ -31,7 +32,7 @@ async def get_config(session: AsyncSession = Depends(get_session)):
     return result
 
 
-@router.put("")
+@router.put("", dependencies=[Depends(workspace_access)])
 async def update_config(data: dict, session: AsyncSession = Depends(get_session)):
     for key, value in data.items():
         if key not in DEFAULTS:

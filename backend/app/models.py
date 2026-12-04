@@ -1,5 +1,6 @@
 from datetime import datetime, timezone, timedelta
 from typing import Optional
+from uuid import uuid4
 from sqlmodel import SQLModel, Field
 from sqlalchemy import DateTime
 
@@ -19,6 +20,7 @@ class Job(SQLModel, table=True):
     __tablename__ = "jobs"
 
     id: Optional[int] = Field(default=None, primary_key=True)
+    instance_id: str = Field(default_factory=lambda: uuid4().hex, exclude=True)
     platform: str = Field(default="boss", index=True)  # boss / zhaopin / job51 / liepin
     title: str
     company: str

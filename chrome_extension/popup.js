@@ -145,6 +145,19 @@ async function invokeAssistantAction(action, successMessage = '') {
   }
 }
 
+document.getElementById('pairBridge').addEventListener('click', async () => {
+  const input = document.getElementById('bridgeKey');
+  const key = input.value.trim();
+  input.value = '';
+  if (!/^[0-9a-f]{64}$/.test(key)) { showError('请输入本机 extension.key 的完整内容。'); return; }
+  try {
+    await chrome.storage.local.setAccessLevel({accessLevel: 'TRUSTED_CONTEXTS'});
+    const {bridgePairing} = await chrome.storage.local.get('bridgePairing');
+    await chrome.storage.local.set({bridgePairing: {key, session: bridgePairing?.key === key ? bridgePairing.session : crypto.randomUUID()}});
+    showError('已保存配对，请开启自动模式连接。');
+  } catch { showError('无法保存配对。'); }
+});
+
 modeAutoBtn.addEventListener('click', () => switchMode('auto'));
 modeCompanionBtn.addEventListener('click', () => switchMode('companion'));
 modeGreetingBtn.addEventListener('click', () => switchMode('greeting'));

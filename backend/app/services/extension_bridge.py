@@ -37,6 +37,8 @@ class ExtensionBridge:
         self._logged_in: bool = False
         self._auth_at: float = 0
         self.extension_version: str = ''
+        self.extension_session: tuple[str, str] | None = None
+        self._dispatch_sessions: dict[str, tuple[str, str] | None] = {}
         self._expired_commands: dict[str, float] = {}
         self._late_result_ids: deque[str] = deque(maxlen=LATE_RESULT_HISTORY_LIMIT)
 
@@ -54,7 +56,8 @@ class ExtensionBridge:
     def logged_in(self) -> bool:
         return self.connected and self._logged_in and time.time() - self._auth_at < EXTENSION_CONNECTED_GRACE
 
-    def heartbeat(self, logged_in: bool) -> None:
+    def heartbeat(self, logged_in: bool, session=None) -> None:
+        self.extension_session = session
         self._last_poll = time.time()
         self._logged_in = logged_in
         self._auth_at = time.time()
@@ -63,12 +66,17 @@ class ExtensionBridge:
         """发送命令给扩展，等待结果返回。"""
         self._prune_expired_commands()
 
-        cmd_id = str(uuid4())[:8]
+        cmd_id = uuid4().hex
         loop = asyncio.get_running_loop()
         future = loop.create_future()
         self._result_futures[cmd_id] = future
 
         cmd = {"id": cmd_id, "type": cmd_type, "expires_at": time.time() + timeout, **kwargs}
+        cmd['_session'] = kwargs.get('required_session', self.extension_session) if cmd_type.startswith('bound_chat_') else None
+        cmd.pop('required_session', None)
+        if cmd_type.startswith('bound_chat_') and cmd['_session'] is None:
+            self._result_futures.pop(cmd_id, None)
+            return {'success': False, 'error': '未找到已配对的扩展会话。'}
         await self._command_queue.put(cmd)
         logger.info("[ExtBridge] 发送命令: %s (id=%s)", cmd_type, cmd_id)
 
@@ -90,8 +98,9 @@ class ExtensionBridge:
             return {"success": False, "error": "命令执行超时", "transport_error": True}
         finally:
             self._result_futures.pop(cmd_id, None)
+            self._dispatch_sessions.pop(cmd_id, None)
 
-    async def get_pending_command(self) -> Optional[dict]:
+    async def get_pending_command(self, session=None) -> Optional[dict]:
         """扩展调用：获取待执行命令。支持 long-poll（最多等5秒）。"""
         self._last_poll = time.time()
         self._prune_expired_commands()
@@ -107,14 +116,23 @@ class ExtensionBridge:
                 return None
             future = self._result_futures.get(cmd['id'])
             if future and not future.done() and cmd['expires_at'] > time.time():
+                required = cmd.pop('_session')
+                if required is not None and required != session:
+                    cmd['_session'] = required
+                    self._command_queue.put_nowait(cmd)
+                    return None
+                self._dispatch_sessions[cmd['id']] = session
                 return cmd
 
-    def report_result(self, command_id: str, result: dict) -> str:
+    def report_result(self, command_id: str, result: dict, session=None) -> str:
         """扩展调用：报告命令执行结果。"""
         now = time.time()
         self._last_result = now
         self._prune_expired_commands(now)
 
+        if command_id in self._result_futures and (command_id not in self._dispatch_sessions or
+                                                    self._dispatch_sessions[command_id] != session):
+            return 'session_mismatch'
         future = self._result_futures.pop(command_id, None)
         if future and not future.done():
             future.set_result(result)

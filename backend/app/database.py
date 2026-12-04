@@ -28,6 +28,10 @@ async def _migrate():
     """轻量级 schema 迁移：给已有表添加新字段"""
     migrations = [
         ("jobs", "platform", "ALTER TABLE jobs ADD COLUMN platform TEXT DEFAULT 'boss'"),
+        ('jobs', 'instance_id', 'ALTER TABLE jobs ADD COLUMN instance_id TEXT'),
+        ('chatbinding', 'review_token', "ALTER TABLE chatbinding ADD COLUMN review_token TEXT NOT NULL DEFAULT ''"),
+        ('chatattempt', 'scope', "ALTER TABLE chatattempt ADD COLUMN scope TEXT NOT NULL DEFAULT 'job'"),
+        ('chatattempt', 'review_token', "ALTER TABLE chatattempt ADD COLUMN review_token TEXT NOT NULL DEFAULT ''"),
         ("collection_tasks", "platform", "ALTER TABLE collection_tasks ADD COLUMN platform TEXT DEFAULT 'boss'"),
         ("applications", "batch_id", "ALTER TABLE applications ADD COLUMN batch_id INTEGER"),
         ("collection_tasks", "mode", "ALTER TABLE collection_tasks ADD COLUMN mode TEXT DEFAULT 'manual'"),
@@ -50,6 +54,7 @@ async def _migrate():
             except Exception:
                 logger.info("迁移: %s.%s", table, column)
                 await conn.execute(text(sql))
+        await conn.execute(text("UPDATE jobs SET instance_id = lower(hex(randomblob(16))) WHERE instance_id IS NULL OR instance_id = ''"))
 
 
 async def get_session():
