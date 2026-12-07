@@ -56,6 +56,17 @@ export default function TodayPage(){
  return <>
   <header className="page-head"><div><h1>今日机会</h1></div><button aria-label="刷新机会" onClick={()=>refresh(x=>x+1)}><RefreshCw size={16}/></button></header>
   {error&&<p className="feedback error" role="alert">{error}</p>}
+  {status && status.counts.jobs === 0 && !active && <section className="surface discovery-launch" aria-labelledby="first-run-title">
+   <h2 id="first-run-title">开始使用 JobsIn</h2>
+   <p className="muted">工作台已启动，还没有本地岗位。配置完成后，可由你发起第一次采集。</p>
+   <ol className="my-3 list-decimal space-y-2 pl-5 text-sm [&_a]:font-medium [&_a]:underline">
+    <li><Link to="/settings#browser">{status.extension.connected ? '扩展已连接' : '安装并连接 Chrome 扩展'}</Link> · {status.extension.connected ? '已完成' : '连接状态会自动更新'}</li>
+    <li><Link to="/settings#browser">{status.extension.logged_in ? 'BOSS 已登录' : '登录 BOSS 直聘'}</Link> · 在安装扩展的同一 Chrome 中操作</li>
+    <li><Link to="/profile">{status.resume_ready ? '简历已保存' : '保存简历和求职偏好'}</Link> · 用于分析岗位匹配</li>
+    <li><Link to="/settings#model">{status.ai_configured ? '已填写模型配置' : '配置 AI 模型'}</Link> · 使用你自己的模型服务</li>
+   </ol>
+   {collectionReady && <p className="muted">准备完成。请在下方点击「采集新岗位」，确认本次搜索方向和城市。</p>}
+  </section>}
   <section className="surface discovery-launch">
    <div className="discovery-goal"><div><span className="opportunity-kicker">求职目标</span><h2>从已采集岗位里，选出今天的机会</h2><p>{profile?.preferences.city||'城市未设置'}{profile?.preferences.salary_min?` · 月薪 ${profile.preferences.salary_min.toLocaleString()} 元起`:''}{profile?.preferences.remote_only?' · 排除明确要求到岗的岗位':''}</p></div><Link to="/profile">编辑目标 <ArrowRight size={14}/></Link></div>
    {!ready&&<div className="discovery-checks">{checks.slice(2).map(([ok,label,to])=><Link key={label} to={to} className={ok?'ready':''}>{ok?<Check size={14}/>:<span className="check-dot"/>}{label}</Link>)}</div>}

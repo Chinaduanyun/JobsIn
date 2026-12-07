@@ -1,4 +1,5 @@
 import { useEffect, useState, type ChangeEvent } from 'react'
+import { useLocation } from 'react-router-dom'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -26,6 +27,11 @@ const speedFields = [
 ]
 
 export default function SettingsPage() {
+  const {hash} = useLocation()
+  useEffect(() => {
+    if (hash === '#browser' || hash === '#model') document.getElementById(hash.slice(1))?.scrollIntoView()
+  }, [hash])
+
   const [cfg, setCfg] = useState<SystemConfig>({})
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState('')
@@ -72,7 +78,7 @@ export default function SettingsPage() {
 
       {error && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
       {/* Extension panel */}
-      <Card>
+      <Card id="browser">
         <CardHeader>
           <CardTitle className="text-base flex items-center gap-2">
             <Puzzle className="h-4 w-4" />
@@ -106,12 +112,13 @@ export default function SettingsPage() {
       <BrowserPanel />
 
       {/* AI Config */}
-      <Card>
+      <Card id="model">
         <CardHeader>
           <CardTitle className="text-base">AI 配置</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
           <p className="text-sm text-muted-foreground">密钥：{cfg.ai_key_configured === 'true' ? '已配置' : '未配置'}。只写不读；留空保留现有密钥。</p>
+          <p className="text-sm text-muted-foreground">接口地址、密钥和模型 ID 由你的模型服务提供。填写后，点击「保存 AI 与采集设置」。</p>
           {configFields.map((f) => (
             <div key={f.key}>
               <Label htmlFor={f.key}>{f.label}</Label>
@@ -153,7 +160,7 @@ export default function SettingsPage() {
 
           <Button onClick={handleSave}>
             <Save className="h-4 w-4 mr-1" />
-            {saved ? '已保存 ✓' : '保存设置'}
+            {saved ? '已保存 ✓' : '保存 AI 与采集设置'}
           </Button>
         </CardContent>
       </Card>
