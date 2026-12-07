@@ -123,7 +123,7 @@ def frontend_ready():
     return (dist / 'index.html').is_file() and (dist / 'assets').is_dir()
 
 
-def start_server(port=27788, open_browser=True):
+def start_server(port=27788, open_browser=True, python=VENV_PYTHON):
     """启动后端服务"""
     url = f'http://127.0.0.1:{port}'
     with socket.socket() as probe:
@@ -131,7 +131,7 @@ def start_server(port=27788, open_browser=True):
             probe.bind(('127.0.0.1', port))
         except OSError as exc:
             raise SystemExit(f'端口 {port} 无法使用。如果 JobsIn 已在运行，请打开 {url}。') from exc
-    cmd = [str(VENV_PYTHON), '-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', str(port)]
+    cmd = [str(python), '-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', str(port)]
     opener = build_opener(ProxyHandler({}))
     server = subprocess.Popen(cmd, cwd=BACKEND_DIR)
     try:
@@ -174,6 +174,7 @@ def main():
     parser.add_argument("--skip-build", action="store_true", help="跳过前端构建")
     parser.add_argument("--rebuild", action="store_true", help="强制重新构建前端")
     parser.add_argument('--no-browser', action='store_true', help='不打开浏览器')
+    parser.add_argument('--bundled-runtime', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.rebuild and args.skip_build:
         parser.error('--rebuild 与 --skip-build 不能同时使用')
@@ -187,6 +188,11 @@ def main():
     print()
 
     check_python()
+    if args.bundled_runtime:
+        if args.rebuild or not frontend_ready():
+            parser.error('离线启动包不支持重建，请重新解压完整的启动包')
+        start_server(port=args.port, open_browser=not args.no_browser, python=sys.executable)
+        return
     needs_build = args.rebuild or not frontend_ready()
     if needs_build:
         check_node()

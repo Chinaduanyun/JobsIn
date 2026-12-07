@@ -2,16 +2,16 @@
 
 ## 1. 下载并解压
 
-1. 如果项目发布页提供了适合你的系统的启动包，从 [Releases](https://github.com/Chinaduanyun/JobsIn/releases) 下载并解压。不要在 ZIP 预览窗口里启动。
+1. **Apple Silicon Mac（M 系列）**：在 [Releases](https://github.com/Chinaduanyun/JobsIn/releases) 选择 `macOS-arm64-offline.zip` 结尾的文件，解压后双击 **`start_jobsin_offline.command`**。这个包自带 Python、依赖和界面，首次启动工作台也不需要联网。不要在 ZIP 预览窗口里启动。Intel Mac 和 Windows 不能使用这个包。
 2. 没有启动包时，在 [仓库首页](https://github.com/Chinaduanyun/JobsIn) 点 **Code → Download ZIP**，解压到你常用的文件夹。也可以用 Git 克隆。这是**源码包**，和包含预构建界面的启动包不同。
-3. 两种方式均需 **Python 3.10+**；用 BOSS 功能还需 **Google Chrome**。源码包首次还需 **Node.js 20.19+（20.x）或 22.12+**；装完重新打开终端。包含 `frontend/dist` 的启动包无需 Node.js。启动时会安装 Python 依赖；若包内含适配本机 Python 和架构的 `wheelhouse/`，则从包内安装。
+3. **源码包**需要 **Python 3.10+** 和 **Node.js 20.19+（20.x）或 22.12+**；装完重新打开终端。源码启动时会安装 Python 依赖，若有适配本机的 `wheelhouse/` 则从包内安装。使用 BOSS 功能还需 **Google Chrome** 和网络，不论是否用离线启动包。
 
 ## 2. 启动本机工作台
 
 | 系统 | 操作 |
 | --- | --- |
 | Windows | 双击解压后文件夹里的 **`start.bat`**。出现错误，窗口会保留提示。若找不到 Python，从 [Python 官网](https://www.python.org/downloads/) 安装，勾选添加到 PATH。 |
-| macOS | 双击 **`start_jobsin.command`**。若不能双击运行，用终端进入解压目录，运行 `python3 start.py`。不要关闭系统的安全检查。 |
+| macOS | 离线包双击 **`start_jobsin_offline.command`**；源码包双击 **`start_jobsin.command`**。若 macOS 提示来源未验证，先核对发布页 SHA-256，再检查「系统设置 → 隐私与安全性」是否可对该文件单独点「仍要打开」。不要关闭系统安全检查。 |
 | Linux | 在解压目录运行 `./start.sh` 或 `python3 start.py`。 |
 
 看到「工作台已就绪」后，启动器会尝试打开默认浏览器。若默认浏览器不是 Chrome，请在 Chrome 手动打开 **`http://127.0.0.1:27788`**。运行时保留终端窗口，退出按 `Ctrl+C`。工作台本身无需账户、密码或手动配对。如果地址已被占用，先确认是否已有一份 JobsIn 正在运行；不要更改端口，扩展固定连接这个端口。
