@@ -1,5 +1,7 @@
 # JobsIn
 
+**第一次使用？[从下载到启动、安装扩展和登录的逐步指南](FIRST-RUN.md)**。Windows 双击 `start.bat`，Mac 双击 `start_jobsin.command`。看到工作台就绪后，使用 Chrome 打开 `http://127.0.0.1:27788`。
+
 新版本地工作台、CLI 与 MCP 使用说明见 [LOCAL-AGENT.md](LOCAL-AGENT.md)。正式首页已切换新版；`/preview` 保留早期设计草稿。
 
 JobsIn 是一个面向求职流程的 AI 工作台：帮你采集岗位、按简历匹配度排序、生成沟通文案，并通过 Chrome 扩展完成投递执行。
@@ -173,20 +175,7 @@ npm run dev
 
 **方式六：macOS 双击 `start_jobsin.command`**
 
-如果你是从 GitHub 下载的 zip，macOS 可能会拦截这个脚本。先去掉下载隔离标记：
-
-```bash
-xattr -d com.apple.quarantine ./start_jobsin.command
-chmod +x ./start_jobsin.command
-```
-
-如果整个项目目录都是下载得到的，也可以直接对项目目录执行：
-
-```bash
-xattr -dr com.apple.quarantine .
-```
-
-然后再双击 `start_jobsin.command` 即可。
+如果不能双击启动，请在终端进入解压目录后运行 `python3 start.py`。见[首次使用指南](FIRST-RUN.md)。
 
 ---
 
@@ -323,12 +312,7 @@ chmod +x start.sh
 chmod +x start_jobsin.command
 ```
 
-如果是从 GitHub 下载的 zip，先移除下载隔离标记：
-```bash
-xattr -d com.apple.quarantine ./start_jobsin.command
-# 或对整个项目目录执行
-xattr -dr com.apple.quarantine .
-```
+如果双击仍不能启动，从解压目录运行 `python3 start.py`，不需要关闭系统安全检查。
 
 ## 支持平台
 

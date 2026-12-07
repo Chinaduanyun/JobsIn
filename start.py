@@ -8,13 +8,9 @@ JobsIn 跨平台一键启动脚本
   python start.py --port 8080   # 使用自定义端口
 
 启动流程:
-  1. 检查 Python >= 3.10 和 Node.js
-  2. 创建/激活虚拟环境 (.venv/)
-  3. 安装后端 Python 依赖 (FastAPI, SQLModel, ...)
-  4. 安装 Playwright + Chromium（用于登录 cookie 导出）
-  5. 安装前端依赖 (npm install)
-  6. 构建前端 (vite build)
-  7. 启动后端服务 (uvicorn on port 27788)
+  1. 检查 Python，创建虚拟环境并安装后端依赖
+  2. 仅在没有预构建前端或显式重建时检查 Node.js 并构建
+  3. 启动本地服务，健康检查通过后打开工作台
 
 支持平台: macOS / Linux / Windows
 """
@@ -23,8 +19,12 @@ import argparse
 import os
 import platform
 import shutil
+import socket
 import subprocess
 import sys
+import time
+import webbrowser
+from urllib.request import build_opener, ProxyHandler
 from pathlib import Path
 
 DIR = Path(__file__).resolve().parent
@@ -35,10 +35,8 @@ FRONTEND_DIR = DIR / "frontend"
 # Windows 下 venv 的 python/pip 路径不同
 if platform.system() == "Windows":
     VENV_PYTHON = VENV_DIR / "Scripts" / "python.exe"
-    VENV_PIP = VENV_DIR / "Scripts" / "pip.exe"
 else:
     VENV_PYTHON = VENV_DIR / "bin" / "python3"
-    VENV_PIP = VENV_DIR / "bin" / "pip"
 
 
 def check_python():
@@ -53,7 +51,7 @@ def check_python():
 
 def check_node():
     """检查 Node.js 是否可用"""
-    if not shutil.which("node"):
+    if not shutil.which('npm.cmd' if os.name == 'nt' else 'npm') or not shutil.which('node'):
         print("❌ 未找到 Node.js，请安装: https://nodejs.org/")
         sys.exit(1)
     result = subprocess.run(["node", "--version"], capture_output=True, text=True)
@@ -66,7 +64,7 @@ def check_node():
 
 def setup_venv():
     """创建虚拟环境"""
-    if not VENV_DIR.exists():
+    if not VENV_PYTHON.is_file():
         print("📦 创建虚拟环境...")
         subprocess.run([sys.executable, "-m", "venv", str(VENV_DIR)], check=True)
     print(f"✅ 虚拟环境: {VENV_DIR}")
@@ -74,7 +72,7 @@ def setup_venv():
 
 def pip_install(packages_or_file, quiet=True):
     """在 venv 中安装包"""
-    cmd = [str(VENV_PIP), "install"]
+    cmd = [str(VENV_PYTHON), '-m', 'pip', 'install']
     if quiet:
         cmd.append("-q")
     if isinstance(packages_or_file, Path) and packages_or_file.exists():
@@ -83,6 +81,9 @@ def pip_install(packages_or_file, quiet=True):
         cmd.extend(packages_or_file)
     else:
         cmd.append(str(packages_or_file))
+    wheelhouse = DIR / 'wheelhouse'
+    if wheelhouse.is_dir():
+        cmd.extend(['--no-index', '--find-links', str(wheelhouse)])
     subprocess.run(cmd, check=True)
 
 
@@ -90,22 +91,10 @@ def install_backend_deps():
     """安装后端依赖"""
     req_file = BACKEND_DIR / "requirements.txt"
     print("📦 检查并安装后端依赖...")
-    pip_install(req_file)
-
-
-def install_playwright():
-    """安装 Playwright + Chromium"""
-    result = subprocess.run(
-        [str(VENV_PYTHON), "-c", "from playwright.sync_api import sync_playwright"],
-        capture_output=True,
-    )
-    if result.returncode != 0:
-        print("📦 安装 Playwright...")
-        pip_install(["playwright"])
-        print("📦 安装 Chromium 浏览器...")
-        subprocess.run([str(VENV_PYTHON), "-m", "playwright", "install", "chromium"], check=True)
-    else:
-        print("✅ Playwright 已安装")
+    try:
+        pip_install(req_file)
+    except subprocess.CalledProcessError as exc:
+        raise SystemExit('后端依赖安装失败。请检查终端里的 pip 报错、网络，或使用与系统和 Python 版本相符的离线依赖包。') from exc
 
 
 def install_frontend_deps():
@@ -121,8 +110,7 @@ def install_frontend_deps():
 
 def build_frontend(force=False):
     """构建前端"""
-    dist = FRONTEND_DIR / "dist"
-    if not dist.exists() or force:
+    if not frontend_ready() or force:
         print("🔨 构建前端...")
         npm = "npm.cmd" if platform.system() == "Windows" else "npm"
         subprocess.run([npm, "run", "build"], cwd=str(FRONTEND_DIR), check=True)
@@ -130,29 +118,54 @@ def build_frontend(force=False):
         print("✅ 前端已构建")
 
 
-def start_server(port=27788):
+def frontend_ready():
+    dist = FRONTEND_DIR / 'dist'
+    return (dist / 'index.html').is_file() and (dist / 'assets').is_dir()
+
+
+def start_server(port=27788, open_browser=True):
     """启动后端服务"""
-    print()
-    print("=" * 50)
-    print(f"  ✅ JobsIn 启动完成！")
-    print(f"  🌐 访问: http://localhost:{port}")
-    print(f"  📋 按 Ctrl+C 停止")
-    print("=" * 50)
-    print()
-
-    uvicorn = VENV_DIR / ("Scripts" if platform.system() == "Windows" else "bin") / "uvicorn"
-    cmd = [
-        str(uvicorn) if uvicorn.exists() else str(VENV_PYTHON),
-    ]
-    if uvicorn.exists():
-        cmd.extend(["app.main:app", "--host", "127.0.0.1", "--port", str(port)])
-    else:
-        cmd.extend(["-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)])
-
+    url = f'http://127.0.0.1:{port}'
+    with socket.socket() as probe:
+        try:
+            probe.bind(('127.0.0.1', port))
+        except OSError as exc:
+            raise SystemExit(f'端口 {port} 无法使用。如果 JobsIn 已在运行，请打开 {url}。') from exc
+    cmd = [str(VENV_PYTHON), '-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', str(port)]
+    opener = build_opener(ProxyHandler({}))
+    server = subprocess.Popen(cmd, cwd=BACKEND_DIR)
     try:
-        subprocess.run(cmd, cwd=str(BACKEND_DIR))
+        for _ in range(60):
+            if server.poll() is not None:
+                raise SystemExit(server.returncode or 1)
+            try:
+                with opener.open(url + '/api/health', timeout=.5) as response:
+                    if response.headers.get_content_type() == 'application/json' and response.read(100) == b'{"status":"ok"}':
+                        break
+            except OSError:
+                pass
+            time.sleep(.25)
+        else:
+            raise SystemExit('工作台启动超时，请查看上方错误信息。')
+        # Uvicorn can finish application startup before reporting a binding error.
+        if server.poll() is not None:
+            raise SystemExit(server.returncode or 1)
+        print(f'工作台已就绪：{url}（请保留此窗口，Ctrl+C 停止）', flush=True)
+        if open_browser:
+            try:
+                webbrowser.open(url)
+            except (webbrowser.Error, OSError):
+                pass  # The printed URL is always available.
+        raise SystemExit(server.wait())
     except KeyboardInterrupt:
-        print("\n👋 已停止")
+        print('\n已停止')
+    finally:
+        if server.poll() is None:
+            try:
+                server.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                server.terminate()
+                server.wait()
 
 
 def main():
@@ -160,7 +173,12 @@ def main():
     parser.add_argument("--port", type=int, default=27788, help="服务端口 (默认: 27788)")
     parser.add_argument("--skip-build", action="store_true", help="跳过前端构建")
     parser.add_argument("--rebuild", action="store_true", help="强制重新构建前端")
+    parser.add_argument('--no-browser', action='store_true', help='不打开浏览器')
     args = parser.parse_args()
+    if args.rebuild and args.skip_build:
+        parser.error('--rebuild 与 --skip-build 不能同时使用')
+    if args.skip_build and not frontend_ready():
+        parser.error('没有已构建的前端，不能跳过构建')
     if args.port != 27788:
         parser.error('当前扩展连接固定使用 27788，请勿更改服务端口')
 
@@ -169,15 +187,15 @@ def main():
     print()
 
     check_python()
-    check_node()
+    needs_build = args.rebuild or not frontend_ready()
+    if needs_build:
+        check_node()
     setup_venv()
     install_backend_deps()
-    install_frontend_deps()
-
-    if not args.skip_build:
+    if needs_build:
+        install_frontend_deps()
         build_frontend(force=args.rebuild)
-
-    start_server(port=args.port)
+    start_server(port=args.port, open_browser=not args.no_browser)
 
 
 if __name__ == "__main__":

@@ -71,9 +71,6 @@ export default function SettingsPage() {
       </div>
 
       {error && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
-      {/* Browser panel */}
-      <BrowserPanel />
-
       {/* Extension panel */}
       <Card>
         <CardHeader>
@@ -91,20 +88,22 @@ export default function SettingsPage() {
             JobsIn 通过 Chrome 扩展读取实际岗位页面；请在同一个浏览器中安装扩展并登录 Boss直聘。
           </p>
           <div className="bg-muted p-3 rounded-md space-y-2">
-            <p className="font-medium">安装步骤：</p>
+            <p className="font-medium">第一步：在登录 BOSS 的同一个 Chrome 中安装扩展</p>
             <ol className="list-decimal list-inside space-y-1 text-muted-foreground">
               <li>打开 Chrome，访问 <code className="bg-background px-1 rounded">chrome://extensions/</code></li>
               <li>右上角开启「开发者模式」</li>
               <li>点击「加载已解压的扩展程序」</li>
               <li>选择项目根目录下的 <code className="bg-background px-1 rounded">chrome_extension</code> 文件夹</li>
-              <li>扩展安装后，此处状态会自动变为「已连接」</li>
+              <li>回到此页确认「已连接」；如果更新了扩展，请刷新已打开的 BOSS 页面</li>
             </ol>
           </div>
           {extConnected && (
-            <p className="text-green-600">扩展已连接；仍需验证招聘网站登录后才能采集。</p>
+            <p className="text-green-600">扩展已连接。第二步：在下方确认 BOSS 登录状态。</p>
           )}
         </CardContent>
       </Card>
+
+      <BrowserPanel />
 
       {/* AI Config */}
       <Card>
