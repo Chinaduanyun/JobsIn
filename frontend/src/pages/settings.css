@@ -1,0 +1,54 @@
+.settings-page{max-width:960px;margin-inline:auto;--ink:#172e25;--hint:#596b62;--line:#dce5df;--accent:#21664c;color:var(--ink)}
+.settings-page .page-head{display:flex;margin:0 0 18px;gap:12px;align-items:center;justify-content:space-between}
+.settings-page .page-head small{color:var(--hint);font-variant-numeric:tabular-nums;font-size:12px}
+.settings-tabs{display:flex;gap:28px;border-bottom:1px solid var(--line);margin-bottom:24px}
+.settings-tabs a,.settings-actions button,.settings-line a,.settings-feedback,.model-privacy{display:flex;align-items:center;gap:8px}
+.settings-tabs a{min-height:46px;font-size:14px;font-weight:500;color:var(--hint);border-bottom:2px solid transparent;margin-bottom:-1px}
+.settings-tabs a[aria-current],.settings-tabs a:hover{color:var(--accent);border-color:var(--accent)}
+.settings-tabs a[aria-current]{font-weight:650}
+.settings-box{background:#fff;border:1px solid var(--line);border-radius:16px;padding:clamp(20px,3vw,36px);box-shadow:0 3px 8px #1d443006}
+.settings-box fieldset{min-width:0;padding:0;margin:0;border:0}
+.settings-box h2{font-size:21px;line-height:1.4;letter-spacing:-.02em;margin:0;font-weight:650}
+.settings-box p,.settings-box ol,.settings-box small{color:var(--hint);font-size:13px;line-height:1.65}
+.settings-box p{margin:5px 0 0}
+.settings-intro,.settings-line,.settings-actions{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.key-state{align-self:flex-start;display:flex;align-items:center;gap:6px;flex:none;padding:5px 10px;border-radius:20px;font-size:12px;color:#665127;background:#faf3e1}
+.key-state::before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}
+.key-state.stored{color:#1f6445;background:#e8f5ed}
+.model-choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:24px 0 26px}
+.settings-page .model-choices button:not([data-slot]){display:flex;align-items:center;gap:12px;text-align:left;padding:17px 14px;border-radius:11px;color:var(--ink);border-color:var(--line)}
+.settings-page .model-choices button[aria-pressed=true]:not([data-slot]){background:#f1f8f4;border-color:var(--accent);box-shadow:inset 0 0 0 .5px var(--accent)}
+.model-choices strong,.model-choices small{display:block}
+.model-choices strong{font-size:15px;font-weight:650}
+.model-choices small{font-size:12px;margin-top:2px}
+.provider-symbol,.model-choices i{display:grid;place-items:center;flex:none}
+.provider-symbol{width:38px;height:38px;border-radius:10px;background:#eff1fa;color:#4a5799}
+.provider-symbol.deepseek{background:#e2ebff;color:#315fc5}
+.provider-symbol.openai{background:#e9efed;color:#254237}
+.model-choices i{width:17px;height:17px;border:1px solid #c6d1cb;border-radius:50%;margin-left:auto;align-self:flex-start}
+.model-choices [aria-pressed=true] i{background:var(--accent);color:white;border-color:var(--accent)}
+.settings-field{display:flex;flex-direction:column;gap:8px;min-width:0;margin-top:20px}
+.settings-field label{font-size:14px;font-weight:600}
+.settings-field input{box-sizing:border-box;border:1px solid #cfdad3;border-radius:9px;padding:11px 13px;font:inherit;font-size:14px;width:100%;min-width:0;height:46px;background:#fff;color:var(--ink)}
+.settings-field input::placeholder{color:#75857c}
+.settings-line a,.settings-feedback a{color:var(--accent);font-size:13px;font-weight:550;gap:2px}
+.settings-line a:hover,.settings-actions a:hover,.settings-feedback a:hover{text-decoration:underline}
+.secret-input{position:relative;display:flex;align-items:center;color:var(--hint)}
+.secret-input>svg{position:absolute;left:14px;pointer-events:none}
+.secret-input input{padding-inline:42px 48px}
+.settings-page .secret-input button:not([data-slot]){position:absolute;right:2px;border:0;background:transparent;display:grid;place-items:center;min-height:42px;padding:0;width:42px}
+.model-fields{display:grid;grid-template-columns:minmax(0,1.8fr) minmax(175px,1fr);column-gap:18px}
+.settings-box .model-privacy{align-items:flex-start;color:var(--hint);background:#f5f7f5;padding:13px 16px;border-radius:9px;margin-top:24px;font-size:13px;gap:9px}
+.model-privacy svg,.settings-feedback svg{flex:none;margin-top:2px;color:var(--accent)}
+.settings-feedback{margin-top:16px;font-size:14px;color:var(--accent);flex-wrap:wrap;overflow-wrap:anywhere}
+.settings-feedback.error,.settings-feedback.error svg{color:#a72f21}
+.settings-actions{border-top:1px solid var(--line);padding-top:20px;margin-top:22px;flex-wrap:wrap}
+.settings-actions>a{margin-right:auto;font-size:14px;color:var(--hint)}
+.settings-page .settings-actions button:not([data-slot]){justify-content:center;border-radius:9px;font-weight:600;padding:9px 20px;min-width:116px}
+.settings-page .settings-actions button.primary-button:not([data-slot]){background:var(--accent);color:white;border-color:var(--accent)}
+.settings-page .settings-actions button.primary-button:hover:not(:disabled){background:#144b37}
+.settings-browser{display:grid;gap:20px}
+.settings-browser ol{list-style:decimal;padding-left:21px;margin:16px 0;line-height:2}
+@media(max-width:1040px){.settings-page .model-choices button:not([data-slot]){gap:8px;padding:14px 10px}.model-choices{gap:8px}.provider-symbol{width:30px;height:32px}.model-choices i{width:15px;height:15px}}
+@media(max-width:860px){.model-choices{grid-template-columns:1fr}.settings-page .model-choices button:not([data-slot]){padding:10px 14px;gap:12px}.model-choices i{align-self:center}.model-choices strong,.model-choices small{display:inline}.model-choices small{margin-left:8px}}
+@media(max-width:560px){.settings-box{padding:18px 16px;border-radius:12px}.settings-tabs{gap:0;justify-content:space-between;margin-bottom:16px}.settings-tabs a{font-size:13px;gap:4px}.settings-tabs svg{display:none}.settings-box h2{font-size:19px}.model-choices{margin:18px 0}.model-fields{grid-template-columns:1fr}.settings-actions{gap:10px;display:grid;grid-template-columns:1fr 1fr}.settings-actions a{grid-column:1/-1;grid-row:2}.settings-page .settings-actions button:not([data-slot]){min-width:0;padding:10px}.settings-line{flex-wrap:wrap;gap:5px}.settings-page .page-head h1{font-size:24px}.model-choices small{display:block;margin:0}.settings-box .model-privacy{padding:10px}.settings-intro{gap:6px}}
