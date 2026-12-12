@@ -43,7 +43,7 @@ async def lifespan(app: FastAPI):
         await work_queue.stop()
 
 
-APP_VERSION = '1.8.0-dev'
+APP_VERSION = '1.8.0'
 app = FastAPI(title='JobsIn', version=APP_VERSION, lifespan=lifespan)
 
 app.add_middleware(
