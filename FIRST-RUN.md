@@ -2,7 +2,11 @@
 
 ## 1. 下载并解压
 
-1. **Apple Silicon Mac（M 系列）**：在 [Releases](https://github.com/Chinaduanyun/JobsIn/releases) 选择 `macOS-arm64-offline.zip` 结尾的文件，解压后双击 **`start_jobsin_offline.command`**。这个包自带 Python、依赖和界面，首次启动工作台也不需要联网。不要在 ZIP 预览窗口里启动。Intel Mac 和 Windows 不能使用这个包。
+**如果你拿到的是桌面预览包**，请把整个文件夹放到常用位置，双击 `JobsIn.app`（M 系列 Mac）或 `JobsIn.exe`（Windows x64）。不要单独拖出应用。首次启动选「否」可新建工作台；用过旧版则先退出旧版，选「是」，选择旧目录的 `backend/data/findjobs.db`。只复制自己的数据库，不会覆盖原件。之后保留启动器窗口；关掉网页可以点「重新打开工作台」。直接跳到第 3 步。
+
+桌面版升级会继续使用同一系统账号的本地数据目录：Mac 为 `~/Library/Application Support/JobsIn`，Windows 为 `%LOCALAPPDATA%\JobsIn`。版本变化前会先备份已有数据库。源码版仍在项目目录保存数据。不要分享数据库或备份，它们包含私人资料。
+
+1. **Apple Silicon Mac（M 系列）**：若 [Releases](https://github.com/Chinaduanyun/JobsIn/releases) 提供旧式终端离线包，选择 `macOS-arm64-offline.zip` 结尾的文件，解压后双击 **`start_jobsin_offline.command`**。这个包自带 Python、依赖和界面，首次启动工作台也不需要联网。不要在 ZIP 预览窗口里启动。Intel Mac 和 Windows 不能使用这个包。
 2. 没有启动包时，在 [仓库首页](https://github.com/Chinaduanyun/JobsIn) 点 **Code → Download ZIP**，解压到你常用的文件夹。也可以用 Git 克隆。这是**源码包**，和包含预构建界面的启动包不同。
 3. **源码包**需要 **Python 3.10+** 和 **Node.js 20.19+（20.x）或 22.12+**；装完重新打开终端。源码启动时会安装 Python 依赖，若有适配本机的 `wheelhouse/` 则从包内安装。使用 BOSS 功能还需 **Google Chrome** 和网络，不论是否用离线启动包。
 
@@ -31,8 +35,8 @@
 
 ## 5. 配置模型，分析已有岗位
 
-1. 在 **设置与连接 → AI 配置** 填你自己的 OpenAI 兼容服务地址、API Key 和准确模型 ID，点击「保存设置」。这里的 **AI API Key** 只用于模型服务，不是 JobsIn 登录密码。不要为本地部署而共享个人密钥。
-2. 在 **求职档案** 保存简历和偏好。保存不会调用模型；需要搜索方向时，可以点「获取建议」。若本地已有岗位，从首页「分析已有岗位并推荐」开始，不会触发 BOSS 搜索；若岗位库为空，明确选择「采集新岗位」或在任务页创建并启动采集。
+1. 在 **设置与连接 → AI 配置**，新用户默认选择 DeepSeek Flash。填写该服务的 API Key，点「测试连接」再保存。测试会发送简短测试请求，可能计费，不含简历。其他兼容服务选「自定义」，填写基础地址和模型名，不要重复添加 `/chat/completions`。切换地址时需要重新填写新密钥，避免把旧密钥发给其他服务商。
+2. 在 **求职档案** 粘贴简历或导入 PDF、DOCX、TXT、Markdown（最多 5 MB）。核对预览，应用后保存。扫描件请先转成文字。保存不会调用模型；需要搜索方向时，可以点「获取建议」。若本地已有岗位，从首页「分析已有岗位并推荐」开始，不会触发 BOSS 搜索；若岗位库为空，明确选择「采集新岗位」或在任务页创建并启动采集。
 3. 确认任务结果能在岗位工作台打开。消息同步、首次建聊和发送回执是独立的 BOSS 兼容性检查：**扩展显示已连接或已登录并不代表消息发送已验证。**
 
 ## 不能启动时
