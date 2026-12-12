@@ -16,9 +16,6 @@ const configFields = [
   { key: 'ai_base_url', label: '接口基础地址 (Base URL)', type: 'text', placeholder: 'https://example.com/v1', hint: '自动追加 /chat/completions，请仅使用可信地址，建议使用 HTTPS。' },
   { key: 'ai_model', label: 'AI 模型', type: 'text', placeholder: '服务商提供的模型 ID' },
   { key: 'ai_api_key', label: 'AI API Key', type: 'password', placeholder: 'sk-...' },
-  { key: 'ai_timeout', label: '请求超时（秒）', type: 'number', placeholder: '60', hint: '1–300 秒' },
-  { key: 'ai_max_tokens', label: '最大输出 Token 数', type: 'number', placeholder: '4096', hint: '1–131072，不超过模型限制' },
-  { key: 'ai_temperature', label: '温度', type: 'text', placeholder: '留空不发送', hint: 'auto 按任务自动调整，也可输入 0–2。不支持温度的模型请留空。' },
   { key: 'ai_concurrency', label: 'AI 并发数', type: 'number', placeholder: '1', hint: '批量分析/文案生成时的并发请求数，1-20' },
   { key: 'daily_apply_limit', label: '每日投递上限', type: 'number', placeholder: '50' },
 ]

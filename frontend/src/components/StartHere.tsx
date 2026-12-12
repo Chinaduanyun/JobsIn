@@ -7,8 +7,8 @@ import './start-here.css'
 export function setupSteps(status: Status) {
   const {extension} = status
   return [
-    {done: status.resume_ready, label: '保存简历', to: '/profile', hint: '直接粘贴文字即可'},
-    {done: status.ai_configured, label: '配置 AI', to: '/settings#model', hint: '提供模型服务的密钥'},
+    {done: status.resume_ready, label: '保存简历', to: '/profile', hint: '从电脑导入文件，或直接粘贴文字'},
+    {done: status.ai_configured, label: '配置 AI', to: '/settings#model', hint: '选择模型服务，测试连接后保存'},
     {done: extension.connected, label: '连接 Chrome', to: '/settings#browser', hint: '安装 JobsIn 助手'},
     {done: extension.connected && extension.logged_in && !extension.security_check,
       label: extension.security_check ? '完成 BOSS 验证' : '登录 BOSS', to: '/settings#login', hint: '在同一浏览器中完成'},
@@ -18,21 +18,23 @@ export function setupSteps(status: Status) {
 export function SetupSteps({status, collect}: {status: Status; collect: boolean}) {
   const steps = setupSteps(status).slice(0, collect ? 4 : 2)
   const next = steps.find(step => !step.done)
+  const count = steps.filter(step => step.done).length
   return <section className="setup-path" aria-label="准备进度">
-    <h3>{collect ? '从 BOSS 采集并评分' : '用 AI 分析已有岗位'}<small>{steps.filter(step => step.done).length} / {steps.length}</small></h3>
+    <h3>{collect ? '准备第一次岗位推荐' : '用 AI 分析已有岗位'}<small>已完成 {count} / {steps.length}</small></h3>
+    <progress aria-label="设置完成度" value={count} max={steps.length}/>
     <ol>{steps.map(step => <li key={step.to}>
       <Link to={step.to} aria-current={step === next ? 'step' : undefined}>
-        <span>{step.done && <Check size={16}/>} {step.label}</span>
+        <span><i>{step.done ? <Check size={16}/> : steps.indexOf(step)+1}</i>{step.label}</span>
         <small>{step.done ? '已完成' : step.hint} <ArrowRight size={14}/></small>
       </Link>
     </li>)}</ol>
-    {!next && <p>准备好了。选择关键词和城市后，由你决定何时开始采集。</p>}
+    {next && <Link className="setup-next" to={next.to}>下一步：{next.label}<ArrowRight size={16}/></Link>}
   </section>
 }
 
-export function ManualEntry({empty}: {empty: boolean}) {
+export function ManualEntry() {
   const navigate = useNavigate()
-  const [open, setOpen] = useState(empty)
+  const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   async function save(event: FormEvent<HTMLFormElement>) {
@@ -55,9 +57,9 @@ export function ManualEntry({empty}: {empty: boolean}) {
     }
   }
   return <section className="manual-entry">
-    {!empty && <button aria-expanded={open} onClick={() => setOpen(v => !v)}><ClipboardPaste size={16}/>手动添加岗位</button>}
+    <button aria-expanded={open} onClick={() => setOpen(v => !v)}><ClipboardPaste size={16}/>{open ? '收起手动添加' : '手动添加岗位'}</button>
     <form hidden={!open} onSubmit={save}>
-      <h2>{empty ? '先存下一个感兴趣的岗位' : '添加岗位'}</h2>
+      <h2>添加岗位</h2>
       <p>从招聘网页复制岗位描述，保存后就能写备注、收藏和跟进。无需登录，不调用 AI。</p>
       <fieldset disabled={busy}>
         <label>岗位名称<input name="title" required maxLength={180} placeholder="例如：客户经理"/></label>

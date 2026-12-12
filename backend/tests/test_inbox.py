@@ -86,6 +86,24 @@ class InboxTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data['snapshot']['conversation_id'], id)
         return dict(conversation_id=id, anchor=data['snapshot']['anchor'], review_token=data['review_token'])
 
+    async def test_only_observe_next_incoming_on_current_panel(self):
+        await self.post('sync')
+        target = await self.open('c')
+        self.assertFalse((await self.post('check-next', target))['changed'])
+        self.active['anchor'] = 'm2'
+        self.active['messages'].append(dict(id='m2', text='您好', direction='incoming', truncated=False))
+        self.active['recruiter_id'] = 'switched'
+        await self.post('check-next', target, 409)
+        self.active['recruiter_id'] = 'hr-c'
+        self.active['messages'][-1]['truncated'] = True
+        await self.post('check-next', target, 409)
+        self.active['messages'][-1]['truncated'] = False
+        result = await self.post('check-next', target)
+        self.assertTrue(result['summary']['pending_reply'])
+        self.assertNotEqual(result['review_token'], target['review_token'])
+        await self.post('check-next', target, 409)
+        self.assertNotIn('bound_chat_send', [c.args[0] for c in self.browser.await_args_list])
+
     async def test_missing_rows_not_interpreted_as_empty(self):
         saved = await self.post('sync')
         self.items = []

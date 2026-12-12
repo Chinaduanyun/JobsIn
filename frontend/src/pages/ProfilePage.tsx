@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
-import {Link} from 'react-router-dom'
+import {Link, useLocation} from 'react-router-dom'
+import {FileUp} from 'lucide-react'
 import {workspaceRequest,type Profile} from '@/lib/workspace'
 type Suggestion={keyword:string;reason:string;city:string}
 type Suggestions={fingerprint:string;status:string;items:Suggestion[]}
@@ -10,6 +11,11 @@ export default function ProfilePage(){
  const [suggestions,setSuggestions]=useState<Suggestions|null>(null),[suggesting,setSuggesting]=useState(false),[suggestionError,setSuggestionError]=useState(''),[keyword,setKeyword]=useState('')
  const [preview,setPreview]=useState<string|null>(null),[importing,setImporting]=useState(false),[importError,setImportError]=useState('')
  const generation=useRef(0)
+ const picker=useRef<HTMLInputElement>(null)
+ const [dragging,setDragging]=useState(false)
+ const {hash}=useLocation()
+ const loaded=!!profile
+ useEffect(()=>{if(loaded&&hash==='#suggestions')document.getElementById('suggestions')?.scrollIntoView()},[loaded,hash])
  function editContent(text:string){
   generation.current++;setContent(text);setSuggestions(null);setSuggesting(false);setSuggestionError('');setNotice('')
  }
@@ -71,9 +77,15 @@ export default function ProfilePage(){
   {!profile?<p>正在读取档案…</p>:<form className="surface profile-form" onSubmit={save} onChange={()=>setNotice('')}>
    <h2>简历与经历</h2>
    <label>档案名称<input required disabled={busy} value={name} onChange={e=>setName(e.target.value)}/></label>
-   <label>从本机导入简历（PDF、DOCX、UTF-8 TXT 或 MD，最大 5 MB）
-    <input type="file" accept=".pdf,.docx,.txt,.md" disabled={busy||importing||preview!==null} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void importFile(file)}}/>
-   </label>
+   <div className={'resume-drop'+(dragging?' dragging':'')}
+    onDragOver={e=>{e.preventDefault();if(!busy&&!importing&&preview===null)setDragging(true)}}
+    onDragLeave={()=>setDragging(false)}
+    onDrop={e=>{e.preventDefault();setDragging(false);if(busy||importing||preview!==null)return;if(e.dataTransfer.files.length!==1){setImportError('每次请拖入一份简历。');return}void importFile(e.dataTransfer.files[0])}}>
+    <FileUp size={30} aria-hidden="true"/>
+    <div><strong>把简历拖到这里</strong><p>PDF、Word（.docx）、TXT 或 Markdown · 最大 5 MB</p></div>
+    <button className="primary-button" type="button" disabled={busy||importing||preview!==null} onClick={()=>picker.current?.click()}>{importing?'正在读取…':'从本机导入简历'}</button>
+    <input ref={picker} aria-label="选择简历文件" hidden type="file" accept=".pdf,.docx,.txt,.md" disabled={busy||importing||preview!==null} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void importFile(file)}}/>
+   </div>
    <p className="muted">仅在本机提取文字，不调用模型。请核对排版和内容，应用后仍需手动保存。</p>
    {importing&&<p role="status">正在提取正文…</p>}
    {importError&&<p role="alert" className="feedback error">{importError}</p>}
@@ -90,7 +102,7 @@ export default function ProfilePage(){
    <div className="job-tags" aria-label="已选择的关键词">{selected.map(word=><button type="button" key={word} disabled={busy} onClick={()=>setSelected(selected.filter(w=>w!==word))} aria-label={'移除关键词 '+word}>{word} ×</button>)}</div>
    <div className="action-row"><input aria-label="添加意向关键词" value={keyword} onChange={e=>setKeyword(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();add(keyword)}}} placeholder="输入后按回车，可用中英文逗号分隔"/><button type="button" disabled={busy||!keyword.trim()} onClick={()=>add(keyword)}>添加</button></div>
    <p className="muted">建议选择 1–3 个方向；点击候选即可添加，最后保存生效。</p>
-   <section aria-label="AI 关键词建议">
+   <section id="suggestions" aria-label="AI 关键词建议">
     <div className="action-row"><h3 style={{margin:0}}>候选建议</h3><button type="button" disabled={busy||suggesting||!profile.resume?.content.trim()||content.trim()!==profile.resume.content.trim()} onClick={()=>void recommend(++generation.current)}>{suggesting?'正在生成…':'获取建议'}</button></div>
     {suggesting&&<p role="status">正在根据已保存的简历生成候选…</p>}
     {suggestionError&&<p className="feedback error" role="alert">{suggestionError}</p>}

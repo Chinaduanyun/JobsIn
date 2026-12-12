@@ -153,7 +153,7 @@ PROVIDERS = {
 AI_DEFAULTS = {
     'ai_provider': 'deepseek', 'ai_base_url': PROVIDERS['deepseek'][0],
     'ai_model': PROVIDERS['deepseek'][1], 'ai_api_key': '',
-    'ai_timeout': '60', 'ai_max_tokens': '4096', 'ai_temperature': 'auto',
+    'ai_timeout': '180', 'ai_max_tokens': '8192', 'ai_temperature': 'auto',
 }
 
 
@@ -166,6 +166,10 @@ def effective_ai_config(rows: dict) -> dict:
     provider = rows.get('ai_provider') or ('openai' if legacy else 'deepseek')
     url, model = PROVIDERS.get(provider, ('', ''))
     cfg = {key: rows.get(key, default) for key, default in AI_DEFAULTS.items()}
+    # The previous settings form persisted its defaults on every save.
+    for field, previous in (('ai_timeout', '60'), ('ai_max_tokens', '4096')):
+        if cfg[field] == previous:
+            cfg[field] = AI_DEFAULTS[field]
     cfg['ai_base_url'] = rows.get('ai_base_url', url).rstrip('/')
     cfg['ai_model'] = rows.get('ai_model', model)
     if legacy:

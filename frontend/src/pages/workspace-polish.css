@@ -1,0 +1,43 @@
+/* Shared focus, hierarchy and touch targets for the operational workspace. */
+.workspace-shell { --ji-green:#205d46; --ji-wash:#f1f7f2; --ji-line:#d5e1d8; --ji-muted:#506459; }
+.workspace-main :is(input,textarea,button,a,select):focus-visible,.workspace-nav a:focus-visible { outline:3px solid #498769; outline-offset:3px }
+.workspace-main :is(button,a) { transition:background-color .14s ease, border-color .14s ease }
+.workspace-main :is(button:not(:disabled),a) { cursor:pointer }
+.workspace-main button:disabled { cursor:not-allowed }
+.workspace-main .surface { border-radius:14px; border-color:var(--ji-line) }
+.workspace-main .page-head { margin-bottom:24px }
+.workspace-main .page-head h1 { letter-spacing:-.035em }
+.workspace-main .start-here { align-items:center; grid-template-columns:minmax(0,1.45fr) minmax(230px,1fr); margin-bottom:12px }
+.start-here aside { padding:26px; background:var(--ji-wash); border-radius:12px; line-height:1.8; color:var(--ji-muted); font-size:14px }
+.start-here aside h2 { color:var(--ji-green); font-size:19px; margin:0 0 12px }
+.start-here aside p+p { margin-top:14px }
+.start-here .setup-path { margin:0 }
+.setup-path progress { width:100%; height:6px; border:none; display:block; margin:14px 0; accent-color:var(--ji-green); border-radius:6px; overflow:hidden }
+.setup-path progress::-webkit-progress-bar {background:#e7ede8}
+.setup-path progress::-webkit-progress-value {background:var(--ji-green)}
+.setup-path li a { padding:14px 8px; gap:10px; min-height:62px }
+.setup-path li a:hover { background:var(--ji-wash) }
+.setup-path i { width:26px; height:26px; display:grid; place-items:center; font-style:normal; font-size:13px; color:var(--ji-green); border-radius:50%; background:#e6efe9; margin-right:4px }
+.setup-path [aria-current] i { color:white; background:var(--ji-green) }
+.setup-path a.setup-next { display:inline-flex; align-items:center; margin-top:22px; padding:12px 18px; border:0; color:white; border-radius:8px; background:var(--ji-green); font-weight:600 }
+.setup-path .setup-next svg { color:inherit }
+.manual-shortcut { margin:12px 0 20px }
+.manual-shortcut .manual-entry>button { font-size:14px; color:var(--ji-muted); background:transparent }
+.manual-shortcut .manual-entry form { padding:20px; background:white; border:1px solid var(--ji-line); border-radius:12px }
+.profile-form .resume-drop { display:flex; gap:18px; align-items:center; flex-wrap:wrap; padding:24px; margin:18px 0 8px; border:1.5px dashed #7ca28c; background:var(--ji-wash); border-radius:12px; color:var(--ji-green) }
+.profile-form .resume-drop.dragging { background:#d9ebdf; border-color:var(--ji-green) }
+.profile-form .resume-drop input[type=file] { display:none }
+.resume-drop>div { flex:1; min-width:min(100%,220px) }
+.resume-drop strong { font-size:17px }
+.resume-drop p { font-size:13px; color:var(--ji-muted); margin:5px 0 0 }
+.profile-form #suggestions,.workspace-main :is(#login,#model,#browser) { scroll-margin-top:20px }
+.inbox-workspace { max-width:960px; line-height:1.65; overflow-wrap:anywhere }
+.inbox-workspace>p { color:var(--ji-muted); margin:12px 0; font-size:14px }
+.inbox-workspace [role=alert] { padding:14px; border-radius:8px; color:#923621; background:#fff2ed }
+.inbox-workspace .reply-option { display:flex; gap:10px; align-items:baseline; font-size:14px; margin:18px 0 }
+.conversation-list li,.conversation-detail,.quick-reply { border-radius:12px; padding:18px; margin:12px 0; border:1px solid var(--ji-line); background:white }
+.conversation-list li:has([aria-pressed=true]),.quick-reply { background:var(--ji-wash) }
+.conversation-detail textarea { display:block; width:100%; padding:12px; border:1px solid var(--ji-line); border-radius:8px; margin:10px 0 }
+.conversation-detail p,.quick-reply blockquote { margin:12px 0 }
+@media(max-width:850px){.workspace-main .start-here{grid-template-columns:1fr}.start-here aside{padding:16px}.setup-path li a{align-items:start; flex-direction:column; gap:4px}.setup-path li small{padding-left:36px}.resume-drop .primary-button{width:100%}.profile-form .resume-drop{padding:16px;gap:12px}}
+@media(prefers-reduced-motion:reduce){.workspace-main :is(button,a){transition:none}}

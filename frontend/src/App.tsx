@@ -9,6 +9,7 @@ import ApplicationsPage from '@/pages/ApplicationsPage'
 import TasksPage from '@/pages/TasksPage'
 import WorkspacePreview from '@/pages/WorkspacePreview'
 import '@/pages/discovery.css'
+import '@/pages/workspace-polish.css'
 
 function App() {
   return (

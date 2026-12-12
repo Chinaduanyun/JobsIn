@@ -26,6 +26,17 @@ class AISettingsTests(unittest.IsolatedAsyncioTestCase):
         custom = ai_service.effective_ai_config({'ai_base_url': 'https://example.org/v1', 'ai_model': 'old'})
         self.assertEqual((custom['ai_provider'], custom['ai_model']), ('custom', 'old'))
 
+    async def test_hidden_defaults_and_upgrade(self):
+        for rows in ({}, {'ai_timeout': '60', 'ai_max_tokens': '4096'}):
+            cfg = ai_service.effective_ai_config(rows)
+            self.assertEqual((cfg['ai_timeout'], cfg['ai_max_tokens']), ('180', '8192'))
+            with patch('httpx.AsyncClient') as client:
+                post = client.return_value.__aenter__.return_value.post
+                post.return_value = httpx.Response(200, json={'choices': [{'message': {'content': 'OK'}}]})
+                await ai_service.request_chat({**cfg, 'ai_api_key':'test-only'}, 'hello')
+                client.assert_called_once_with(timeout=180, follow_redirects=False)
+                self.assertEqual(post.await_args.kwargs['json']['max_tokens'], 8192)
+
     async def test_new_install_and_normal_chat(self):
         cfg = (await self.client.get('/api/config')).json()
         self.assertEqual(cfg['ai_provider'], 'deepseek')
