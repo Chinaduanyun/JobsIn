@@ -6,6 +6,7 @@ import {Link} from 'react-router-dom'
 import {ArrowLeft, ExternalLink, MessageSquareText, RefreshCw, Sparkles} from 'lucide-react'
 import {request, connection, pageSupported, chatURL, type Item, type Draft, type Opened, type Prepared, type Bridge} from '@/lib/inbox'
 import ConversationList from '@/components/ConversationList'
+import BossSummaries from '@/components/BossSummaries'
 import './inbox.css'
 
 const greetingReply = '您好，我在。请问您想了解我哪方面的经历？'
@@ -29,6 +30,8 @@ export default function InboxPage() {
   const [bridge,setBridge]=useState<Bridge>()
   const [pageState,setPageState]=useState('')
   const [snippets,setSnippets]=useState<string[]>([])
+  const [summaryRevision,setSummaryRevision]=useState(0)
+  const summaryDirty=useRef(false)
   const [opening,setOpening]=useState(false)
   const [loading,setLoading]=useState(true)
   const drafts=useRef(new Map<string,string>())
@@ -151,16 +154,18 @@ export default function InboxPage() {
   const latest=Math.max(0,...items.map(i=>i.synced_at||0))
   function sync(){
     void run(async()=>{
-      remember();setSnippets([]);setSyncFailed(true);setPrepared([])
+      if(summaryDirty.current&&!window.confirm('重新同步会清空本页的摘要草稿。确认已复制需要保留的内容？'))return
+      remember();setPageState('');setSyncFailed(true);setPrepared([])
       if(attempt?.status==='preview')setAttempt(undefined)
       if(canOpen)await request('/inbox/chat-page',{focus:false})
       try {
         const rows=await request<Item[]>('/inbox/sync',{})
-        reset();setItems(rows);setSyncFailed(false);setPageState('已同步可见会话')
+        reset();setItems(rows);setSnippets([]);summaryDirty.current=false;setSyncFailed(false);setPageState('已同步可见会话')
       } catch(e){
         if(canOpen && e instanceof Error && /会话列表|会话，无法判断/.test(e.message)){
           const result=await request<{snippets:string[]}>('/inbox/visible',{})
-          setSnippets(result.snippets);setPageState('仅预览 · 未绑定联系人');reset();return
+          setSnippets(result.snippets);setSummaryRevision(n=>n+1);summaryDirty.current=false
+          setSyncFailed(false);setPageState('');reset();return
         }
         throw e
       }
@@ -185,7 +190,7 @@ export default function InboxPage() {
     })
   }
   return <section className="mail-page">
-    <header className="page-head"><div><h1>消息</h1><p className={'mail-state'+(canOpen?' online':'')}>{connection(bridge)}{latest>0&&` · 上次同步 ${new Date(latest*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}`}</p></div>
+    <header className="page-head"><div><h1>消息</h1><p className={'mail-state'+(canOpen?' online':'')}>{connection(bridge)}{!snippets.length&&latest>0&&` · 上次同步 ${new Date(latest*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}`}</p></div>
       <div className="mail-actions">
         {canOpen?<button disabled={locked} onClick={()=>void run(async()=>{await request('/inbox/chat-page',{focus:true})})}><ExternalLink size={16}/>查看 BOSS</button>:<a href={chatURL} target="_blank" rel="noreferrer"><ExternalLink size={16}/>打开 BOSS</a>}
         <button className="primary-button" disabled={!ready||locked} onClick={sync}><RefreshCw size={16} className={busy&&!watching?'animate-spin':''}/>{opening?'打开聊天页…':'同步消息'}</button>
@@ -194,7 +199,7 @@ export default function InboxPage() {
     {bridge&&!canOpen&&<div className="mail-notice">{!bridge.connected?'请连接 Chrome 扩展后再同步。':!ready?'请在 Chrome 中登录 BOSS 或完成验证。':'自动打开需要扩展 1.6.17。请在 Chrome 扩展管理页重新加载 JobsIn 助手，并刷新旧聊天页。'} <Link to="/settings#browser">查看连接设置 →</Link></div>}
     {canOpen && pageState && <p className="mail-hint" role="status">{pageState}</p>}
     {error && <p role="alert" className="mail-notice">{error}</p>}
-    {syncFailed&&!busy&&<p className="mail-notice">{snippets.length?'只读预览不能用于发送。':'尚未同步成功。'}历史记录不代表 BOSS 当前的消息状态。</p>}
+    {snippets.length>0?<BossSummaries key={summaryRevision} rows={snippets} connected={canOpen} locked={locked} onDirty={value=>{summaryDirty.current=value}}/>:<>
     <details className="mail-tools"><summary><Sparkles size={16}/> AI 回复助手 <small>{autoDraft?'自动拟稿已开启':'按需拟稿'}</small></summary>
     <p>生成草稿会将简历、求职偏好和近期对话发给配置的模型，可能产生费用。不会自动发送草稿。</p>
     <label><input type="checkbox" checked={autoDraft} disabled={locked} onChange={e=>setAutoDraft(e.target.checked)}/> 打开待回复会话时自动拟稿，仅本页有效</label>
@@ -205,12 +210,12 @@ export default function InboxPage() {
     {prepared.length > 0 && <ul>{prepared.map(row => <li key={row.conversation_id}>{items.find(i => i.conversation_id === row.conversation_id)?.recruiter}: {row.error || '已准备，可在对应会话生成／加载草稿。'}</li>)}</ul>}
     </details>
     <div className={'mail-layout'+(opened||attempt?' reading':'')}>
-      <ConversationList items={items} selected={target.conversation_id} locked={locked||syncFailed||!ready} select={select} snippets={snippets}/>
+      <ConversationList items={items} selected={target.conversation_id} locked={locked||syncFailed||!ready} select={select}/>
       <div className="mail-reader" ref={reader}>
       {(opened||attempt)&&<button className="mail-back" disabled={locked} onClick={()=>{remember();reset()}}><ArrowLeft size={15}/>返回会话</button>}
       {!opened&&!attempt&&<div className="mail-empty"><span><MessageSquareText size={32}/></span>
-        <h2>{loading?'正在读取消息…':snippets.length?'已读取页面预览':items.length?'选择一位联系人':'同步 BOSS 消息'}</h2>
-        <p>{snippets.length?'当前页面没有足够的身份信息。请回原聊天页核对和回复。':items.length?'打开会话可能会在 BOSS 标为已读。切换联系人时，未发送的草稿会暂留在本页。':'同步只读取可见列表，不打开联系人，也不发送消息。未读和待回复分别统计。'}</p>
+        <h2>{loading?'正在读取消息…':items.length?'选择一位联系人':'同步 BOSS 消息'}</h2>
+        <p>{items.length?'打开会话可能会在 BOSS 标为已读。切换联系人时，未发送的草稿会暂留在本页。':'同步只读取可见列表，不打开联系人，也不发送消息。未读和待回复分别统计。'}</p>
         {!ready&&<Link to="/settings#browser">检查浏览器连接 →</Link>}
       </div>}
     {opened && <section className="mail-conversation">
@@ -257,6 +262,7 @@ export default function InboxPage() {
     {(opened || attempt) && !busy && !canOpen && <ChatFallback key={text} text={unsafe ? '' : text} />}
     {opened && !busy && canOpen && !unsafe && !!text.trim() && <button onClick={async()=>{try{await navigator.clipboard.writeText(text);setAdvice('已复制草稿，尚未发送。')}catch{setAdvice('请选中正文手动复制。')}}}>复制草稿</button>}
     </div></div>
+    </>}
     {busy && <p role="status">{watching?'正在等待这位招聘者的下一条问候…':'处理中…'}</p>}
   </section>
 }

@@ -30,7 +30,7 @@
 .mail-overview{display:grid;min-width:0;flex:1;gap:3px}.mail-overview>span:first-child{display:flex;align-items:center;justify-content:space-between;gap:5px}
 .mail-overview :is(strong,small,time,.mail-line){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.mail-overview small,.mail-overview time,.mail-line{color:var(--mail-muted);font-size:12px}.mail-overview time{flex:none;max-width:45%}
 .mail-flags{display:flex;gap:6px;font-size:12px;color:var(--mail-muted)}.mail-flags:empty{display:none}.mail-flags b{font-weight:500;color:var(--mail-green);gap:3px}
-.mail-snippets h3{padding:14px 16px;color:#78531a;font-size:13px}.mail-snippets p{padding:14px 16px;white-space:pre-line;border-bottom:1px solid var(--mail-rule)}
+.mail-summaries .mail-index-tools h3{margin:14px 0 0;font-weight:600}.mail-summaries h3 small,.summary-lines small{display:inline-block;margin-left:6px;background:var(--mail-wash);color:var(--mail-green);padding:1px 7px;border-radius:6px}.summary-lines{white-space:pre-line;overflow-wrap:anywhere;line-height:1.75}.mail-summaries .mail-row .summary-lines{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden}.mail-summaries .mail-composer p{font-size:13px;color:var(--mail-muted)}
 .mail-reader{display:flex;flex-direction:column;align-items:stretch}.mail-reader>*{flex-shrink:0}.mail-empty{margin:auto;max-width:380px;padding:36px 22px;font-size:14px;line-height:1.75}
 .mail-empty>span{background:var(--mail-wash);color:var(--mail-green);width:68px;height:68px;border-radius:22px;display:grid;place-items:center;margin-bottom:6px}
 .mail-page .mail-empty h2,.mail-conversation header h2{font-size:19px;color:var(--mail-ink);font-weight:650;margin:0}
