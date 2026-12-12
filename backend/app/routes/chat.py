@@ -17,6 +17,7 @@ from app.chat_models import ChatAttempt, ChatBinding, ChatDraft, InboxConversati
 from app.database import async_session
 from app.models import Job, Resume, SystemConfig
 from app.services import ai_service
+from app.services.job_screening import boss_detail_url
 from app.services.extension_bridge import extension_bridge
 
 router = APIRouter()
@@ -52,6 +53,11 @@ class Target(BaseModel):
 
 class Preview(Target):
     text: str = Field(min_length=1, max_length=1500)
+    watch_deadline: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+
+
+class LinkedContact(BaseModel):
+    conversation_id: str = Field(min_length=1, max_length=200)
 
 
 class DraftReply(BaseModel):
@@ -83,7 +89,7 @@ async def recover():
         await db.commit()
 
 
-CHAT_PAGE_VERSIONS = {'1.6.17', '1.6.18', '1.6.19'}
+CHAT_PAGE_VERSIONS = {'1.6.17', '1.6.18', '1.6.19', '1.6.20'}
 CHAT_VERSIONS = {'1.6.12', '1.6.13', '1.6.14', '1.6.15', '1.6.16'} | CHAT_PAGE_VERSIONS
 
 
@@ -125,16 +131,58 @@ def parse_snapshot(data, readonly=False):
     return snap
 
 
+@router.post('/jobs/{job_id}/chat/entry')
+async def job_entry(job_id: int, focus: bool = False):
+    """Route a job to a prior conversation or inspect its original page without contacting anyone."""
+    async with _lock:
+        last = await latest_attempt(job_id)
+        if last and last['status'] in ('sending', 'unknown', 'sent'):
+            return {'state': 'sent' if last['status'] == 'sent' else 'blocked', 'attempt': last}
+        async with async_session() as db:
+            job = await db.get(Job, job_id)
+            if not job or job.platform != 'boss':
+                raise HTTPException(404, '找不到对应的 BOSS 岗位。')
+            url = boss_detail_url(job.url)
+            version = reviewed(job, '')
+            bindings = (await db.execute(select(ChatBinding).where(ChatBinding.job_id == job_id))).scalars().all()
+            verified = [b for b in bindings if b.review_token == reviewed(job, b.snapshot)
+                        and not b.conversation_id.startswith('panel:')]
+        if not focus and len(verified) == 1:
+            return {'state': 'linked', 'conversation_id': verified[0].conversation_id}
+        if not url:
+            return {'state': 'missing'}
+        bridge = extension_bridge
+        if not bridge.connected or not bridge.logged_in or bridge.security_check or bridge.extension_version != '1.6.20':
+            return {'state': 'manual'}
+        result = await browser_command('bound_chat_job_entry', job_url=url, focus=focus)
+        async with async_session() as db:
+            current_job = await db.get(Job, job_id)
+            if not current_job or reviewed(current_job, '') != version:
+                raise stale()
+        states = ('focused',) if focus else ('first', 'existing', 'unavailable', 'unclear')
+        if result.get('state') not in states:
+            raise stale()
+        return {'state': result['state']}
+
+
 @router.post('/jobs/{job_id}/chat/sync')
-async def sync(job_id: int):
+async def sync(job_id: int, expected: LinkedContact | None = None):
     async with _lock:
         async with async_session() as db:
             job = await db.get(Job, job_id)
             if not job or job.platform != 'boss':
                 raise HTTPException(404, '请选择本地 BOSS 岗位。')
-            title, company = job.title, job.company
+            title, company, recruiter = job.title, job.company, job.hr_name.strip()
             initial_revision = reviewed(job, '')
+            links = (await db.execute(select(ChatBinding).where(ChatBinding.job_id == job_id))).scalars().all()
+            if expected and not any(link.conversation_id == expected.conversation_id and
+                                    link.review_token == reviewed(job, link.snapshot) for link in links):
+                raise stale()
         snap = await current()
+        if (snap.conversation_id.startswith('panel:') or (expected and snap.conversation_id != expected.conversation_id)
+                or (links and not any(link.conversation_id == snap.conversation_id for link in links))
+                or (recruiter and recruiter != snap.recruiter.strip())):
+            raise stale()
         # The operator explicitly selects the local job. Names only cross-check the choice.
         if (title.strip(), company.strip()) != (snap.job_title.strip(), snap.company.strip()):
             raise HTTPException(409, '当前聊天显示的岗位或公司与所选本地岗位不一致。')
@@ -280,10 +328,16 @@ async def preview(job_id: int, data: Preview):
 async def create_preview(job_id, data, snap, scope='job'):
     if not data.text.strip() or '\r' in data.text or '\x00' in data.text:
         raise HTTPException(422, '请输入有效的消息正文。')
+    now = time.time()
+    expires = now + 90
+    if data.watch_deadline is not None:
+        expires = min(now + 60, data.watch_deadline)
+        if expires <= now:
+            raise HTTPException(409, '等待已结束，未发送。')
     async with async_session() as db:
         row = ChatAttempt(id=uuid4().hex, conversation_id=snap.conversation_id, job_id=job_id, scope=scope,
                          snapshot=snap.model_dump_json(), review_token=data.review_token, text=data.text, text_hash=digest(data.text),
-                         expires_at=time.time() + 90)
+                         expires_at=expires)
         response = public(row)
         db.add(row)
         await db.commit()
@@ -349,7 +403,7 @@ async def confirm(attempt_id: str):
             session = extension_bridge.extension_session
             if await current(session) != snap or time.time() >= response['expires_at']:
                 raise stale()
-            if await attempt_revision(row, session) != snap:
+            if await attempt_revision(row, session) != snap or time.time() >= response['expires_at']:
                 raise stale()
             dispatched = True
             result = await extension_bridge.send_command('bound_chat_send', timeout=18,

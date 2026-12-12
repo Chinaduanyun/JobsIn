@@ -2,10 +2,11 @@ import {useState} from 'react'
 import {Search,Mail,CornerUpLeft} from 'lucide-react'
 import type {Item} from '@/lib/inbox'
 
-export default function ConversationList({items,selected,locked,select}:{
+export default function ConversationList({items,selected,locked,select,initialQuery}:{
+  initialQuery?:string;
   items:Item[]; selected?:string; locked:boolean; select:(item:Item)=>void
 }) {
-  const [query,setQuery]=useState('')
+  const [query,setQuery]=useState(initialQuery || '')
   const [filter,setFilter]=useState('全部')
   const match=(s:string)=>s.toLowerCase().includes(query.trim().toLowerCase())
   const rows=items.filter(row=>match([row.recruiter,row.company,row.preview].join(' ')))
@@ -24,7 +25,7 @@ export default function ConversationList({items,selected,locked,select}:{
         <span className="mail-avatar" aria-hidden="true">{Array.from(item.recruiter)[0]}</span>
         <span className="mail-overview"><span><strong>{item.recruiter}</strong><time>{item.time}</time></span>
           {item.company&&<small>{item.company}</small>}<span className="mail-line">{item.sender&&`${item.sender}：`}{item.preview||'暂无消息预览'}</span>
-          <span className="mail-flags">{!item.in_latest_sync?'历史记录':<>{item.unread===true&&<b>未读</b>}{item.pending_reply===true&&<b><CornerUpLeft size={12}/>待回复</b>}{item.pending_reply===null&&'方向未知'}</>}</span>
+          <span className="mail-flags">{!item.in_latest_sync?'历史记录':<>{item.unread===true&&<b>未读</b>}{item.pending_reply===true&&<b><CornerUpLeft size={12}/>待回复</b>}{item.pending_reply===null&&'查看对话'}</>}</span>
         </span>
       </button>)}
     </div>

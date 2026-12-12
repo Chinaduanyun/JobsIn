@@ -64,6 +64,51 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
     async def preview(self):
         return await chat.preview(1, chat.Preview(**self.target, text='你好'))
 
+    async def test_job_entry_uses_prior_binding_or_read_only_canonical_job_page(self):
+        bridge = chat.extension_bridge
+        bridge.send_command.reset_mock()
+        self.assertEqual(await chat.job_entry(1), {'state':'linked', 'conversation_id':'chat1'})
+        bridge.send_command.assert_not_awaited()
+        async with self.db() as db:
+            job = await db.get(Job, 1)
+            job.url = 'https://www.zhipin.com/job_detail/abc.html?source=123'
+            await db.commit()
+        self.assertEqual(await chat.job_entry(1), {'state':'manual'})
+        bridge.send_command.assert_not_awaited()
+        bridge.extension_version = '1.6.20'
+        bridge.logged_in, bridge.security_check = True, False
+        bridge.send_command.side_effect = None
+        bridge.send_command.return_value = {'success':True, 'data':{'state':'first'}}
+        self.assertEqual(await chat.job_entry(1), {'state':'first'})
+        call = bridge.send_command.await_args
+        self.assertEqual(call.args, ('bound_chat_job_entry',))
+        self.assertEqual(call.kwargs['job_url'], 'https://www.zhipin.com/job_detail/abc.html')
+        self.assertFalse(call.kwargs['focus'])
+        with patch.object(chat, 'latest_attempt', AsyncMock(return_value={'status':'unknown'})):
+            self.assertEqual((await chat.job_entry(1, focus=True))['state'], 'blocked')
+        self.assertEqual(bridge.send_command.await_count, 1)
+
+    async def test_linked_job_rejects_same_name_wrong_active_chat(self):
+        self.snap.update(conversation_id='chat2', recruiter_id='hr2')
+        with self.assertRaises(HTTPException):
+            await chat.sync(1, chat.LinkedContact(conversation_id='chat1'))
+        async with self.db() as db:
+            self.assertIsNone(await db.get(chat.ChatBinding, 'chat2'))
+
+    async def test_watch_deadline_survives_lock_delay_and_sent_reopen(self):
+        deadline = time.time() + 5
+        data = chat.Preview(**self.target, text='你好', watch_deadline=deadline)
+        preview = await chat.preview(1, data)
+        self.assertEqual(preview['expires_at'], deadline)
+        with patch.object(chat.time, 'time', return_value=deadline+1):
+            self.assertEqual((await chat.confirm(preview['id']))['status'], 'expired')
+        self.assertEqual(self.sends, [])
+        self.assertEqual((await chat.confirm(preview['id']))['status'], 'sent')
+        self.assertEqual(self.sends[0]['preview_expires_at'], deadline)
+        reopened = await chat.job_entry(1)
+        self.assertEqual(reopened['state'], 'sent')
+        self.assertEqual(reopened['attempt']['receipt_id'], 'm2')
+
     async def test_http_auth_and_dispatch_session(self):
         bridge = ExtensionBridge()
         key = {'X-JobsIn-Extension': 'b'*64, 'X-JobsIn-Extension-Session': '11111111-1111-4111-8111-111111111111', 'X-JobsIn-Extension-Id': 'a'*32}

@@ -252,6 +252,9 @@ async function executeCommand(cmd) {
       case 'navigate_and_extract_detail':
         result = await handleExtractDetail(cmd);
         break;
+      case 'bound_chat_job_entry':
+        result = await inspectJobEntry(cmd);
+        break;
       case 'bound_chat_ensure':
         result = await ensureChatPage(cmd);
         break;
@@ -320,6 +323,34 @@ async function ensureChatPage(cmd) {
     await new Promise(resolve=>setTimeout(resolve,250));
   }
   return {success:false,error:'聊天页仍在加载，请稍后点同步消息。'};
+}
+
+// Only inspect a canonical job page. A first-contact button may send a platform
+// greeting immediately, so neither this probe nor its focus action clicks it.
+async function inspectJobEntry(cmd) {
+  const url = cmd.job_url;
+  if (!/^https:\/\/www\.zhipin\.com\/job_detail\/[\w~-]+\.html(?:\?[^#\s]*)?$/.test(url)) throw Error('岗位地址无效。');
+  const tabs = await chrome.tabs.query({});
+  if (!(Date.now() < cmd.expires_at * 1000)) throw Error('定位请求已过期。');
+  const existing = tabs.find(t => t.url === url && !t.pendingUrl);
+  const tab = existing || await chrome.tabs.create({url,active:false});
+  for (let i=0; i<36 && Date.now()<cmd.expires_at*1000; i++) {
+    const current = await chrome.tabs.get(tab.id);
+    if (!current.pendingUrl && current.status==='complete' && current.url !== 'about:blank') {
+      if (current.url!==url) throw Error('岗位页面已跳转，请在 BOSS 核对。');
+      if (cmd.focus===true) {
+        await chrome.tabs.update(tab.id,{active:true});
+        await chrome.windows.update(current.windowId,{focused:true});
+        return {success:true,data:{state:'focused'}};
+      }
+      const result = await sendToContent(tab.id,{action:'bound_chat_job_entry',url},4000);
+      const after = await chrome.tabs.get(tab.id);
+      if (after.pendingUrl || after.url!==url) throw Error('岗位页面发生变化。');
+      return result;
+    }
+    await new Promise(resolve=>setTimeout(resolve,200));
+  }
+  throw Error('岗位还在加载，可直接打开原岗位。');
 }
 
 async function handleBoundChat(cmd) {

@@ -210,7 +210,7 @@ async def revision(data, session=None):
 
 
 @router.post('/inbox/check-next')
-async def check_next(data: chat.Target):
+async def check_next(data: chat.Target, draft_only: bool = False):
     """Inspect only the already-selected panel. Never select a tab, compose or send."""
     async with chat._lock:
         session = chat.extension_bridge.extension_session
@@ -219,7 +219,11 @@ async def check_next(data: chat.Target):
         previous = await revision(data, session)
         if previous.messages[-1].direction != 'outgoing':
             raise chat.stale()
-        current = await chat.current(session)
+        if draft_only:
+            raw = await chat.browser_command('bound_chat_snapshot', session, readonly=True)
+            current = chat.parse_snapshot(raw, readonly=True)
+        else:
+            current = await chat.current(session)
         if previous == current:
             return {'changed': False}
         fields = ('tab_id', 'document_id', 'url', 'conversation_id', 'recruiter_id', 'recruiter', 'company', 'job_title')
@@ -228,6 +232,12 @@ async def check_next(data: chat.Target):
                 or current.anchor in {m.id for m in previous.messages}
                 or current.messages[-1].direction != 'incoming' or current.messages[-1].truncated):
             raise chat.stale()
+        can_send = not current.conversation_id.startswith('panel:')
+        if draft_only and can_send:
+            try:
+                can_send = await chat.current(session) == current
+            except HTTPException:
+                can_send = False
         async with chat.async_session() as db:
             row = await db.get(InboxConversation, data.conversation_id)
             if not row or row.review_token != data.review_token:
@@ -237,7 +247,8 @@ async def check_next(data: chat.Target):
             item.sender, item.time, item.unread = current.recruiter, '', None
             row.snapshot, row.summary, row.review_token = current.model_dump_json(), item.model_dump_json(), chat.digest(uuid4().hex)
             await db.commit()
-        return {'changed': True, **await read(data.conversation_id)}
+        return {'changed': True, 'can_send': can_send,
+                **await read(data.conversation_id)}
 
 
 @router.post('/inbox/reply-draft')

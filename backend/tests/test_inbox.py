@@ -104,6 +104,29 @@ class InboxTests(unittest.IsolatedAsyncioTestCase):
         await self.post('chat-page', code=409)
         self.assertEqual(self.browser.await_count, 2)
 
+    async def test_draft_watch_preserves_verified_manual_preview(self):
+        await self.post('sync')
+        target = await self.open('c')
+        self.active['anchor'] = 'm2'
+        self.active['messages'].append(dict(id='m2', text='您好', direction='incoming', truncated=False))
+        result = await self.post('check-next?draft_only=true', target)
+        self.assertTrue(result['can_send'])
+        self.assertNotIn('bound_chat_send', [c.args[0] for c in self.browser.await_args_list])
+        self.ai.assert_not_awaited()
+
+    async def test_draft_watch_never_grants_send_or_calls_model(self):
+        self.items[2]['conversation_id'] = 'panel:c'
+        await self.post('sync')
+        target = await self.open('panel:c')
+        self.active['anchor'] = 'm2'
+        self.active['messages'].append(dict(id='m2', text='您好', direction='incoming', truncated=False))
+        result = await self.post('check-next?draft_only=true', target)
+        self.assertTrue(result['changed'])
+        self.assertFalse(result['can_send'])
+        self.assertEqual(self.browser.await_args.args[0], 'bound_chat_snapshot')
+        self.assertTrue(self.browser.await_args.kwargs['readonly'])
+        self.ai.assert_not_awaited()
+
     async def test_only_observe_next_incoming_on_current_panel(self):
         await self.post('sync')
         target = await self.open('c')

@@ -1,0 +1,6 @@
+.job-action-dialog .draft-options,.job-action-dialog .contact-route{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px}
+.job-action-dialog .contact-route{padding:16px;background:#f2f8f4;color:#204a38;border-radius:12px;overflow-wrap:anywhere}
+.job-action-dialog .contact-route :is(strong,p,small){width:100%;margin:0}
+.job-action-dialog .contact-route p,.job-action-dialog .contact-route small{font-size:13px;line-height:1.65;color:#576b61}
+.job-action-dialog .contact-route .text-link{font-size:13px;min-height:36px;display:inline-flex;align-items:center}
+.job-action-dialog .contact-route .primary-button{flex:1 1 auto}

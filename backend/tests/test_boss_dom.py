@@ -65,6 +65,18 @@ class BossDOMTests(unittest.TestCase):
         self.assertFalse(result['can_send'])
         self.assertEqual(self.page.evaluate('clicks'),0)
 
+    def test_job_contact_probe_never_clicks_or_sends(self):
+        url = 'https://www.zhipin.com/job_detail/abc.html'
+        self.page.evaluate('''url => {
+            history.replaceState({}, '', url);
+            document.querySelector('button').className='btn-startchat';
+        }''',url)
+        for label, state in [('立即沟通','first'),('继续沟通','existing'),('其他','unclear')]:
+            self.page.evaluate("label=>document.querySelector('button').textContent=label",label)
+            result = self.page.evaluate('url=>new Promise(resolve=>listener({action:"bound_chat_job_entry",url},{id:"test"},resolve))',url)
+            self.assertEqual(result['data']['state'],state)
+            self.assertEqual(self.page.evaluate('clicks'),0)
+
     def test_single_send_verified_receipt(self):
         listing = self.invoke('inbox_list')['data']
         row = listing['items'][0]

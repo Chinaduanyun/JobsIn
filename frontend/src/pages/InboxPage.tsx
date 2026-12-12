@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ChatFallback, ChatReview } from '../components/ChatReview'
 import { matchesReview, resolveAttempt, type Attempt } from '../components/chatAttempt'
 
-import {Link} from 'react-router-dom'
+import {Link, useLocation} from 'react-router-dom'
 import {ArrowLeft, ExternalLink, MessageSquareText, RefreshCw, Sparkles} from 'lucide-react'
 import {request, connection, pageSupported, chatURL, type Item, type Draft, type Opened, type Prepared, type Bridge} from '@/lib/inbox'
 import ConversationList from '@/components/ConversationList'
@@ -25,6 +25,8 @@ function QuickReply({opened,locked,send}: {opened:Opened;locked:boolean;send:()=
 }
 
 export default function InboxPage() {
+  const location = useLocation()
+  const [jobContext] = useState(() => location.state as {jobContact?:string; recruiter?:string} | null)
   const [items, setItems] = useState<Item[]>([])
   const [syncFailed, setSyncFailed] = useState(false)
   const [bridge,setBridge]=useState<Bridge>()
@@ -43,6 +45,7 @@ export default function InboxPage() {
   const [consent, setConsent] = useState(false)
   const [autoDraft, setAutoDraft] = useState(false)
   const [watching, setWatching] = useState(false)
+  const [draftWatch, setDraftWatch] = useState(false)
   const watch = useRef<AbortController | null>(null)
   const [text, setText] = useState('')
   const [advice, setAdvice] = useState('')
@@ -78,7 +81,18 @@ export default function InboxPage() {
           if(status.version!=='1.6.17' && !controller.signal.aborted && !guard.current){
             initial.current?.abort();setLoading(false)
             const rows=await request<Item[]>('/inbox/sync',{},controller.signal)
-            if(!controller.signal.aborted){setItems(rows);setSyncFailed(false);setPageState('已更新 BOSS 会话')}
+            if(!controller.signal.aborted){
+              setItems(rows);setSyncFailed(false);setPageState('已更新 BOSS 会话')
+              const linked = jobContext?.jobContact
+              const match = linked && !linked.startsWith('panel:') && rows.find(r=>r.in_latest_sync && r.conversation_id===linked && r.recruiter===jobContext.recruiter)
+              if(match){
+                const found=await request<Opened>('/inbox/open',{conversation_id:linked},controller.signal)
+                if(controller.signal.aborted)return
+                if(found.snapshot.conversation_id!==linked || found.snapshot.recruiter!==jobContext.recruiter)throw new Error('联系人已变化，请重新选择。')
+                setOpened(found);setAttempt(found.last_attempt ?? undefined)
+                setItems(rows.map(row=>row.conversation_id===linked?found.summary:row))
+              } else if(jobContext) setPageState('请选择对应的聊天记录，确认后再回复。')
+            }
           } else setPageState(result.state==='opened'?'已在 Chrome 新建 BOSS 聊天页':'已找到 BOSS 聊天页')
         }
       } catch(e){if(!controller.signal.aborted)setPageState(e instanceof Error?e.message:'请检查 Chrome')}
@@ -86,7 +100,7 @@ export default function InboxPage() {
     }
     timer=window.setTimeout(check,0)
     return ()=>{controller.abort();clearTimeout(timer)}
-  },[])
+  },[jobContext])
 
   useEffect(()=>{
     if(reader.current)reader.current.scrollTop=attempt?reader.current.scrollHeight:0
@@ -103,6 +117,7 @@ export default function InboxPage() {
     const snap = found.snapshot
     const review = await request<Attempt>('/inbox/send-preview', {
       conversation_id:snap.conversation_id, anchor:snap.anchor, review_token:found.review_token, text:greetingReply,
+      ...(Number.isFinite(deadline) ? {watch_deadline:deadline/1000} : {}),
     }, signal)
     if (signal?.aborted || Date.now() >= deadline) return
     if (review.status !== 'preview' || !matchesReview(review, snap, greetingReply)) throw new Error('会话已变化，未发送，请重新读取。')
@@ -112,17 +127,17 @@ export default function InboxPage() {
     setAttempt(result)
     if (result.status === 'sent' || result.status === 'unknown') { resetAfterSend(); setItems(await request<Item[]>('/inbox')) }
   }
-  function armOnce(found:Opened) {
+  function armOnce(found:Opened, draftOnly=false) {
     if(guard.current)return
     const controller = new AbortController()
     watch.current = controller
-    setWatching(true)
+    setDraftWatch(draftOnly);setWatching(true)
     const deadline = Date.now()+60000
     const expiry = window.setTimeout(()=>controller.abort(),60000)
     void run(async () => {
       try {
         while (!controller.signal.aborted && Date.now()<deadline) {
-          const update = await request<Opened & {changed:boolean}>('/inbox/check-next',target,controller.signal)
+          const update = await request<Opened & {changed:boolean}>(draftOnly?'/inbox/check-next?draft_only=true':'/inbox/check-next',target,controller.signal)
           if (controller.signal.aborted) return
           if (!update.changed) {await new Promise(resolve=>setTimeout(resolve,4000)); continue}
           const a=found.snapshot, b=update.snapshot, last=b.messages.at(-1)
@@ -130,8 +145,14 @@ export default function InboxPage() {
               a.recruiter!==b.recruiter || a.company!==b.company || a.job_title!==b.job_title) throw new Error('会话已变化，未发送。')
           setOpened(update)
           setItems(rows=>rows.map(row=>row.conversation_id===b.conversation_id?update.summary:row))
-          if (!last || last.truncated || last.direction!=='incoming' || !greeting.test(last.text.trim())) {
-            setAdvice('新消息不是简单问候，未自动发送。请核对后回复。'); return
+          if (draftOnly || !last || last.truncated || last.direction!=='incoming' || !greeting.test(last.text.trim())) {
+            if((draftOnly || autoDraft) && last?.direction==='incoming' && b.messages.every(m=>!m.truncated && m.direction!=='unknown')){
+              clearTimeout(expiry);setWatching(false)
+              setAdvice('收到新问题，AI 正在准备回复，不会自动发送。')
+              const draft=await request<Draft>('/inbox/reply-draft',{conversation_id:b.conversation_id,anchor:b.anchor,review_token:update.review_token},controller.signal)
+              if(!controller.signal.aborted)applyDraft(draft)
+            } else setAdvice('新消息不是简单问候，未自动发送。请核对后回复。')
+            return
           }
           await sendGreeting(update, controller.signal, deadline)
           return
@@ -205,9 +226,9 @@ export default function InboxPage() {
     {canOpen && pageState && <p className="mail-hint" role="status">{pageState}</p>}
     {error && <p role="alert" className="mail-notice">{error}</p>}
     {snippets.length>0?<BossSummaries key={summaryRevision} rows={snippets} connected={canOpen} locked={locked} onDirty={value=>{summaryDirty.current=value}}/>:<>
-    <details className="mail-tools"><summary><Sparkles size={16}/> AI 回复助手 <small>{autoDraft?'自动拟稿已开启':'按需拟稿'}</small></summary>
+    <section className="mail-assist"><Sparkles size={18}/><div><strong>AI 自动拟回复</strong><p>打开待回复会话或等待时收到新问题，自动根据简历和近期对话拟稿。会调用已配置的模型，可能产生费用；本页有效，不自动发送 AI 草稿。</p></div><label><input type="checkbox" checked={autoDraft} disabled={locked} onChange={e=>setAutoDraft(e.target.checked)}/> {autoDraft?'已开启':'开启'}</label></section>
+    <details className="mail-tools"><summary>批量准备回复</summary>
     <p>生成草稿会将简历、求职偏好和近期对话发给配置的模型，可能产生费用。不会自动发送草稿。</p>
-    <label><input type="checkbox" checked={autoDraft} disabled={locked} onChange={e=>setAutoDraft(e.target.checked)}/> 打开待回复会话时自动拟稿，仅本页有效</label>
     <label><input type="checkbox" checked={consent} disabled={locked} onChange={e => setConsent(e.target.checked)} /> 同意本次自动准备最多 3 个已读取且核实待回复的草稿</label>{' '}
     <button type="button" disabled={locked || syncFailed || !consent || !items.some(row=>row.in_latest_sync && row.has_messages && row.pending_reply===true)} onClick={() => void run(async () => {
       setConsent(false); setPrepared(await request<Prepared[]>('/inbox/prepare-drafts', { consent: true, limit: 3 }))
@@ -215,7 +236,7 @@ export default function InboxPage() {
     {prepared.length > 0 && <ul>{prepared.map(row => <li key={row.conversation_id}>{items.find(i => i.conversation_id === row.conversation_id)?.recruiter}: {row.error || '已准备，可在对应会话生成／加载草稿。'}</li>)}</ul>}
     </details>
     <div className={'mail-layout'+(opened||attempt?' reading':'')}>
-      <ConversationList items={items} selected={target.conversation_id} locked={locked||syncFailed||!ready} select={select}/>
+      <ConversationList initialQuery={jobContext?.recruiter} items={items} selected={target.conversation_id} locked={locked||syncFailed||!ready} select={select}/>
       <div className="mail-reader" ref={reader}>
       {(opened||attempt)&&<button className="mail-back" disabled={locked} onClick={()=>{remember();reset()}}><ArrowLeft size={15}/>返回会话</button>}
       {!opened&&!attempt&&<div className="mail-empty"><span><MessageSquareText size={32}/></span>
@@ -240,7 +261,12 @@ export default function InboxPage() {
       {!eligible && <p>可以根据记录拟稿。请复制回复，回到 BOSS 核对联系人并发送。</p>}
       {eligible && !unsafe && !syncFailed && opened.summary.pending_reply === true && !text && !attempt &&
         <QuickReply opened={opened} locked={locked} send={()=>void run(()=>sendGreeting(opened))}/>}
-      {eligible && !unsafe && !syncFailed && !text && (!attempt || attempt.status==='sent') && opened.summary.pending_reply === false && <div className="quick-reply">
+      {(!watching || draftWatch) && !unsafe && !syncFailed && !text && (!attempt || attempt.status==='sent') && opened.summary.pending_reply === false && <div className="quick-reply">
+        <strong>等对方回复</strong>
+        <p>接下来 60 秒内收到一条新消息，就用当前对话和简历生成回复，交给你确认。不会自动发送。</p>
+        {watching ? <button type="button" onClick={()=>watch.current?.abort()}>停止等待</button> : <button type="button" disabled={locked} onClick={()=>armOnce(opened,true)}>收到新消息后帮我拟稿</button>}
+      </div>}
+      {eligible && (!watching || !draftWatch) && !unsafe && !syncFailed && !text && (!attempt || attempt.status==='sent') && opened.summary.pending_reply === false && <div className="quick-reply">
         <strong>仅为 {opened.snapshot.recruiter} 开启一次自动回复</strong>
         <p>保持当前聊天页不变。接下来 60 秒，只在对方下一条是「你好」「您好」「在吗」等简单问候时，自动发送以下固定内容一次。其他问题不会发，离开消息页即停止等待。</p>
         <blockquote>{greetingReply}</blockquote>

@@ -206,6 +206,17 @@
   }
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (sender.id !== chrome.runtime.id || sender.tab || window.top !== window) return;
+    if (message.action === 'bound_chat_job_entry') {
+      if (location.href !== message.url || location.origin !== 'https://www.zhipin.com' ||
+          !/^\/job_detail\/[\w~-]+\.html$/.test(location.pathname)) return;
+      const buttons = [...document.querySelectorAll('a.btn-startchat, button.btn-startchat, .btn-startchat-wrap a')].filter(visible);
+      const button = buttons.length === 1 ? buttons[0] : null;
+      const label = button?.innerText.trim();
+      const disabled = button?.matches(':disabled,.disabled,[aria-disabled="true"]');
+      const state = disabled ? 'unavailable' : label === '立即沟通' ? 'first' : label === '继续沟通' ? 'existing' : 'unclear';
+      reply({success:true,data:{state}});
+      return;
+    }
     if (message.action === 'bound_chat_structure') {
       // Fixed read-only inventory. Never return text, URLs, attribute values or input contents.
       const shapes = new Map();
@@ -243,7 +254,7 @@
       return true;
     }
     if (message.action === 'bound_chat_snapshot') {
-      try { reply({ success: true, data: read().snapshot }); }
+      try { reply({ success: true, data: read(false, message.command?.readonly === true).snapshot }); }
       catch (error) { reply({ success: false, error: error.message }); }
     }
     if (message.action === 'bound_chat_send') {
