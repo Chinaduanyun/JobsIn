@@ -109,7 +109,7 @@ test('wrong receiver, anchor, text hash or expiry blocks before click', async ()
 
 test('background rejects ambiguous tabs and tab identity or navigation changes', async () => {
   const background = readFileSync(`${__dirname}/background.js`, 'utf8');
-  const source = background.slice(background.indexOf('async function handleBoundChat('), background.indexOf('// ── 确保采集标签页存在'));
+  const source = background.slice(background.indexOf('const CHAT_URL ='), background.indexOf('// ── 确保采集标签页存在'));
   const tab = {id: 4, url: 'https://www.zhipin.com/web/geek/chat', status: 'complete'};
   let tabs = [tab, {...tab, id: 5}], after = tab, calls = 0;
   const context = vm.createContext({chrome: {tabs: {query: async () => tabs, get: async () => after}},

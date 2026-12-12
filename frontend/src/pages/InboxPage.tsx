@@ -1,21 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChatFallback, ChatReview } from '../components/ChatReview'
-import { matchesReview, resolveAttempt, type Attempt, type Recipient } from '../components/chatAttempt'
+import { matchesReview, resolveAttempt, type Attempt } from '../components/chatAttempt'
 
-type Item = { in_latest_sync: boolean; conversation_id: string; recruiter: string; company: string; sender: string; time: string; preview: string; unread: boolean | null; pending_reply: boolean | null }
-type Draft = { reply: string; basis: string; needs_confirmation: string }
-type Opened = { review_token: string; summary: Item; snapshot: Recipient & { complete: boolean; messages: { id: string; direction: string; text: string; truncated: boolean }[] }; last_attempt: Attempt | null }
-type Prepared = { conversation_id: string; anchor: string; draft?: Draft; error?: string }
-const label = (value: boolean | null, yes: string, no: string) => value === null ? '未知' : value ? yes : no
-
-
-async function request<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
-  const response = await fetch('/api' + path, { redirect: 'error', headers: {'Content-Type':'application/json'}, signal,
-    ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }) })
-  const data = await response.json().catch(() => null)
-  if (!response.ok || data === null) throw new Error(typeof data?.detail === 'string' ? data.detail : '请求未完成，请检查本地服务。')
-  return data
-}
+import {Link} from 'react-router-dom'
+import {ArrowLeft, ExternalLink, MessageSquareText, RefreshCw, Sparkles} from 'lucide-react'
+import {request, connection, pageSupported, chatURL, type Item, type Draft, type Opened, type Prepared, type Bridge} from '@/lib/inbox'
+import ConversationList from '@/components/ConversationList'
+import './inbox.css'
 
 const greetingReply = '您好，我在。请问您想了解我哪方面的经历？'
 const greeting = /^(您好|你好|在吗|您好在吗|你好在吗)[呀啊嘛吗？?！!，。\s]*$/u
@@ -35,6 +26,13 @@ function QuickReply({opened,locked,send}: {opened:Opened;locked:boolean;send:()=
 export default function InboxPage() {
   const [items, setItems] = useState<Item[]>([])
   const [syncFailed, setSyncFailed] = useState(false)
+  const [bridge,setBridge]=useState<Bridge>()
+  const [pageState,setPageState]=useState('')
+  const [snippets,setSnippets]=useState<string[]>([])
+  const [opening,setOpening]=useState(false)
+  const [loading,setLoading]=useState(true)
+  const drafts=useRef(new Map<string,string>())
+  const reader=useRef<HTMLDivElement>(null)
   const initial = useRef<AbortController | null>(null)
   const [opened, setOpened] = useState<Opened>()
   const [attempt, setAttempt] = useState<Attempt>()
@@ -48,22 +46,48 @@ export default function InboxPage() {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const guard = useRef(false)
-  const locked = busy
+  const locked = busy || opening || loading
   const unsafe = attempt?.status === 'unknown' || attempt?.status === 'sending'
   const target = { conversation_id: opened?.snapshot.conversation_id, anchor: opened?.snapshot.anchor, review_token: opened?.review_token }
-  const eligible = !!opened && !!opened.snapshot.company && !!opened.snapshot.job_title && opened.snapshot.messages.every(m => m.direction !== 'unknown')
+  const eligible = !!bridge?.connected && bridge.logged_in && !bridge.security_check && !!opened && !!opened.snapshot.company && !!opened.snapshot.job_title && opened.snapshot.messages.every(m => m.direction !== 'unknown')
 
   useEffect(() => {
     const controller = new AbortController()
     initial.current = controller
     request<Item[]>('/inbox', undefined, controller.signal).then(data => { if (!controller.signal.aborted) setItems(data) })
       .catch(e => { if (!controller.signal.aborted) setError(e.message) })
+      .finally(()=>{if(!controller.signal.aborted)setLoading(false)})
     return () => {controller.abort();watch.current?.abort()}
   }, [])
 
+  useEffect(()=>{
+    const controller=new AbortController()
+    let attempted=false
+    let timer:number|undefined
+    async function check(){
+      try {
+        const status=await request<Bridge>('/extension/status',undefined,controller.signal)
+        if(controller.signal.aborted)return
+        setBridge(status)
+        if(!attempted && pageSupported(status) && status.logged_in && !status.security_check && !guard.current && document.visibilityState==='visible'){
+          attempted=true;setOpening(true)
+          const result=await request<{state:string}>('/inbox/chat-page',{focus:false},controller.signal)
+          setPageState(result.state==='opened'?'已在 Chrome 新建 BOSS 聊天页':'已找到 BOSS 聊天页')
+        }
+      } catch(e){if(!controller.signal.aborted)setPageState(e instanceof Error?e.message:'请检查 Chrome')}
+      finally{if(!controller.signal.aborted){setOpening(false);timer=window.setTimeout(check,8000)}}
+    }
+    timer=window.setTimeout(check,0)
+    return ()=>{controller.abort();clearTimeout(timer)}
+  },[])
+
+  useEffect(()=>{
+    if(reader.current)reader.current.scrollTop=attempt?reader.current.scrollHeight:0
+  },[attempt,opened?.snapshot.conversation_id])
+
   async function run(fn: () => Promise<void>) {
     if (guard.current) return
-    initial.current?.abort()
+    initial.current?.abort();setLoading(false)
     guard.current = true; setBusy(true); setError('')
     try { await fn() } catch (e) { setError(e instanceof Error ? e.message : '请求失败') }
     finally { guard.current = false; setBusy(false) }
@@ -114,58 +138,91 @@ export default function InboxPage() {
       }
     })
   }
-  function resetAfterSend() { setOpened(undefined); setText(''); setAdvice(''); setPrepared([]) }
+  function resetAfterSend() { if(opened)drafts.current.delete(draftKey(opened));setOpened(undefined); setText(''); setAdvice(''); setPrepared([]) }
+  function draftKey(row:Opened){const s=row.snapshot;return JSON.stringify([s.conversation_id,s.recruiter_id,s.anchor,s.company,s.job_title])}
+  function remember(){if(opened){if(text.trim())drafts.current.set(draftKey(opened),text);else drafts.current.delete(draftKey(opened))}}
   function reset() { setOpened(undefined); setAttempt(undefined); setText(''); setAdvice('') }
   function applyDraft(draft: Draft) {
     setText(draft.reply); setAdvice(`依据：${draft.basis}；待确认：${draft.needs_confirmation}`)
     setAttempt(prior => prior?.status === 'preview' ? undefined : prior)
   }
-  return <section className="inbox-workspace">
-    <header className="page-head"><h1>消息</h1></header>
-    <p>在 Chrome 中保留一个 BOSS 聊天页，然后同步列表。打开具体会话时，BOSS 可能将它标为已读。</p>
-
-    <button type="button" disabled={locked} onClick={() => void run(async () => {
-      setSyncFailed(true); setPrepared([])
-      if (attempt?.status === 'preview') setAttempt(undefined)
-      const rows = await request<Item[]>('/inbox/sync', {})
-      reset(); setItems(rows); setSyncFailed(false)
-    })}>同步 BOSS 可见会话</button>
-    <p>未读来自 BOSS 明确标记；待回复仅表示最新可核实消息来自对方，两者互不等同。缺少证据显示未知。此处不是实时通知。</p>
-    {syncFailed && !busy && <p>未能更新，以下仅为本地记录。请在 BOSS 查看原会话。</p>}
-    {!syncFailed && !error && items.length === 0 && <p>本地暂无记录，不代表 BOSS 没有消息。请手动同步。</p>}
-    {error && <p role="alert">{error}</p>}
-    {!opened && !attempt && !busy && <ChatFallback text="" />}
-    <label className="reply-option"><input type="checkbox" checked={autoDraft} disabled={locked} onChange={e=>setAutoDraft(e.target.checked)}/> 打开待回复会话时，自动用 AI 拟稿（仅本页有效，会使用简历和对话，可能计费，不自动发出）</label>
-    <ul className="conversation-list">{items.map(item => <li key={item.conversation_id}>
-      <button type="button" disabled={locked || syncFailed || !item.in_latest_sync} aria-pressed={item.conversation_id === target.conversation_id} onClick={() => void run(async () => {
+  const ready=!!bridge?.connected && bridge.logged_in && !bridge.security_check
+  const canOpen=ready && pageSupported(bridge)
+  const latest=Math.max(0,...items.map(i=>i.synced_at||0))
+  function sync(){
+    void run(async()=>{
+      remember();setSnippets([]);setSyncFailed(true);setPrepared([])
+      if(attempt?.status==='preview')setAttempt(undefined)
+      if(canOpen)await request('/inbox/chat-page',{focus:false})
+      try {
+        const rows=await request<Item[]>('/inbox/sync',{})
+        reset();setItems(rows);setSyncFailed(false);setPageState('已同步可见会话')
+      } catch(e){
+        if(canOpen && e instanceof Error && /会话列表|会话，无法判断/.test(e.message)){
+          const result=await request<{snippets:string[]}>('/inbox/visible',{})
+          setSnippets(result.snippets);setPageState('仅预览 · 未绑定联系人');reset();return
+        }
+        throw e
+      }
+    })
+  }
+  function select(item:Item){
+    void run(async()=>{
+        remember()
         if (attempt?.status === 'preview') setAttempt(undefined)
         setSyncFailed(true)
         const found = await request<Opened>('/inbox/open', { conversation_id: item.conversation_id })
         setSyncFailed(false)
+        const restored=drafts.current.get(draftKey(found))
         reset(); setOpened(found); setAttempt(found.last_attempt ?? undefined)
+        if(restored){setText(restored);setAdvice('已恢复本页中未发送的草稿。')}
         setItems(prior => prior.map(row => row.conversation_id === item.conversation_id ? found.summary : row))
         const snap = found.snapshot
-        if (autoDraft && found.summary.pending_reply === true && !['unknown','sending'].includes(found.last_attempt?.status ?? '') &&
+        if (!restored && autoDraft && found.summary.pending_reply === true && !['unknown','sending'].includes(found.last_attempt?.status ?? '') &&
             snap.messages.at(-1)?.direction === 'incoming' && snap.messages.every(m=>!m.truncated && m.direction!=='unknown')) {
           applyDraft(await request<Draft>('/inbox/reply-draft', {conversation_id:snap.conversation_id, anchor:snap.anchor, review_token:found.review_token}))
         }
-      })}>读取 {item.recruiter} {item.company}</button>
-      {!item.in_latest_sync && '（历史记录，需重新同步）'}{' · '}未读：{label(item.unread, '未读', '已读')} · 待回复：{label(item.pending_reply, '是', '否')}
-      <p>{item.sender || '发送者未知'} · {item.time || '时间未知'} · {item.preview || '暂无预览'}</p>
-    </li>)}</ul>
-    <p>生成草稿会将当前简历、求职偏好及有限聊天内容发给已配置的 AI，不会发送 BOSS 消息。</p>
+    })
+  }
+  return <section className="mail-page">
+    <header className="page-head"><div><h1>消息</h1><p className={'mail-state'+(canOpen?' online':'')}>{connection(bridge)}{latest>0&&` · 上次同步 ${new Date(latest*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})}`}</p></div>
+      <div className="mail-actions">
+        {canOpen?<button disabled={locked} onClick={()=>void run(async()=>{await request('/inbox/chat-page',{focus:true})})}><ExternalLink size={16}/>查看 BOSS</button>:<a href={chatURL} target="_blank" rel="noreferrer"><ExternalLink size={16}/>打开 BOSS</a>}
+        <button className="primary-button" disabled={!ready||locked} onClick={sync}><RefreshCw size={16} className={busy&&!watching?'animate-spin':''}/>{opening?'打开聊天页…':'同步消息'}</button>
+      </div>
+    </header>
+    {bridge&&!canOpen&&<div className="mail-notice">{!bridge.connected?'请连接 Chrome 扩展后再同步。':!ready?'请在 Chrome 中登录 BOSS 或完成验证。':'自动打开需要扩展 1.6.17。请在 Chrome 扩展管理页重新加载 JobsIn 助手，并刷新旧聊天页。'} <Link to="/settings#browser">查看连接设置 →</Link></div>}
+    {canOpen && pageState && <p className="mail-hint" role="status">{pageState}</p>}
+    {error && <p role="alert" className="mail-notice">{error}</p>}
+    {syncFailed&&!busy&&<p className="mail-notice">{snippets.length?'只读预览不能用于发送。':'尚未同步成功。'}历史记录不代表 BOSS 当前的消息状态。</p>}
+    <details className="mail-tools"><summary><Sparkles size={16}/> AI 回复助手 <small>{autoDraft?'自动拟稿已开启':'按需拟稿'}</small></summary>
+    <p>生成草稿会将简历、求职偏好和近期对话发给配置的模型，可能产生费用。不会自动发送草稿。</p>
+    <label><input type="checkbox" checked={autoDraft} disabled={locked} onChange={e=>setAutoDraft(e.target.checked)}/> 打开待回复会话时自动拟稿，仅本页有效</label>
     <label><input type="checkbox" checked={consent} disabled={locked} onChange={e => setConsent(e.target.checked)} /> 同意本次自动准备最多 3 个已读取且核实待回复的草稿</label>{' '}
-    <button type="button" disabled={locked || syncFailed || !consent} onClick={() => void run(async () => {
+    <button type="button" disabled={locked || syncFailed || !consent || !items.some(row=>row.in_latest_sync && row.has_messages && row.pending_reply===true)} onClick={() => void run(async () => {
       setConsent(false); setPrepared(await request<Prepared[]>('/inbox/prepare-drafts', { consent: true, limit: 3 }))
     })}>准备草稿</button>
     {prepared.length > 0 && <ul>{prepared.map(row => <li key={row.conversation_id}>{items.find(i => i.conversation_id === row.conversation_id)?.recruiter}: {row.error || '已准备，可在对应会话生成／加载草稿。'}</li>)}</ul>}
-    {opened && <section className="conversation-detail">
-      <h2>{opened.snapshot.recruiter} · {opened.snapshot.company} · {opened.snapshot.job_title}</h2>
-      <p>最近消息（{opened.snapshot.complete ? '完整' : '仅显示可读取的近期消息'}）</p>
-      {opened.snapshot.messages.map(m => <p key={m.id} style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{m.direction === 'incoming' ? '对方' : m.direction === 'outgoing' ? '我' : '方向未知'}：{m.text}{m.truncated ? '…（截断）' : ''}</p>)}
-      <button type="button" disabled={locked} onClick={() => void run(async () => {
+    </details>
+    <div className={'mail-layout'+(opened||attempt?' reading':'')}>
+      <ConversationList items={items} selected={target.conversation_id} locked={locked||syncFailed||!ready} select={select} snippets={snippets}/>
+      <div className="mail-reader" ref={reader}>
+      {(opened||attempt)&&<button className="mail-back" disabled={locked} onClick={()=>{remember();reset()}}><ArrowLeft size={15}/>返回会话</button>}
+      {!opened&&!attempt&&<div className="mail-empty"><span><MessageSquareText size={32}/></span>
+        <h2>{loading?'正在读取消息…':snippets.length?'已读取页面预览':items.length?'选择一位联系人':'同步 BOSS 消息'}</h2>
+        <p>{snippets.length?'当前页面没有足够的身份信息。请回原聊天页核对和回复。':items.length?'打开会话可能会在 BOSS 标为已读。切换联系人时，未发送的草稿会暂留在本页。':'同步只读取可见列表，不打开联系人，也不发送消息。未读和待回复分别统计。'}</p>
+        {!ready&&<Link to="/settings#browser">检查浏览器连接 →</Link>}
+      </div>}
+    {opened && <section className="mail-conversation">
+      <header><h2>{opened.snapshot.recruiter}</h2><p>{[opened.snapshot.company,opened.snapshot.job_title].filter(Boolean).join(' · ')||'公司和岗位待核实'}</p></header>
+      <div className="mail-transcript" key={opened.snapshot.conversation_id} ref={el=>{if(el && !el.dataset.loaded){el.scrollTop=el.scrollHeight;el.dataset.loaded='1'}}}>
+      {!opened.snapshot.complete&&<small>仅显示可读取的近期消息</small>}
+      {opened.snapshot.messages.map(m => <div key={m.id} className={'mail-bubble '+m.direction}><small>{m.direction === 'incoming' ? '对方' : m.direction === 'outgoing' ? '我' : '方向未知'}</small><p>{m.text}{m.truncated ? '…（截断）' : ''}</p></div>)}
+      </div><div className="mail-composer">
+      <button type="button" disabled={locked||syncFailed} onClick={() => void run(async () => {
+        if(text.trim()&&!window.confirm('使用 AI 草稿替换当前输入的内容？'))return
         applyDraft(await request<Draft>('/inbox/reply-draft', target))
-      })}>生成／加载 AI 回复草稿</button>
+      })}><Sparkles size={15}/>AI 拟回复</button>
       {advice && <p>{advice}</p>}
       <label>回复正文 <textarea rows={4} maxLength={1500} value={text} disabled={locked} onChange={e => {
         setText(e.target.value); if (attempt?.status === 'preview') setAttempt(undefined)
@@ -184,9 +241,10 @@ export default function InboxPage() {
         const review = await request<Attempt>('/inbox/send-preview', { ...target, text })
         if (review.status !== 'preview' || !matchesReview(review, opened.snapshot, text)) throw new Error('预览与当前会话或正文不一致，请重新读取。')
         setAttempt(review)
-      })}>预览发送</button>
+      })} className="primary-button">预览发送</button><small> {text.length} / 1500</small>
+      </div>
     </section>}
-    {attempt && <ChatReview attempt={attempt} disabled={locked} onResolve={() => void run(async () => {
+    {attempt && <ChatReview attempt={attempt} disabled={locked || (attempt.status==='preview'&&(!ready||syncFailed))} onResolve={() => void run(async () => {
       const confirm = attempt.status === 'preview'
       if (confirm) setAttempt({ ...attempt, status: 'sending' })
       const result = await resolveAttempt(attempt, confirm)
@@ -196,7 +254,9 @@ export default function InboxPage() {
         setItems(await request<Item[]>('/inbox'))
       }
     })} />}
-    {(opened || attempt) && !busy && <ChatFallback key={text} text={unsafe ? '' : text} />}
+    {(opened || attempt) && !busy && !canOpen && <ChatFallback key={text} text={unsafe ? '' : text} />}
+    {opened && !busy && canOpen && !unsafe && !!text.trim() && <button onClick={async()=>{try{await navigator.clipboard.writeText(text);setAdvice('已复制草稿，尚未发送。')}catch{setAdvice('请选中正文手动复制。')}}}>复制草稿</button>}
+    </div></div>
     {busy && <p role="status">{watching?'正在等待这位招聘者的下一条问候…':'处理中…'}</p>}
   </section>
 }

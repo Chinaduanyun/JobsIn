@@ -252,6 +252,10 @@ async function executeCommand(cmd) {
       case 'navigate_and_extract_detail':
         result = await handleExtractDetail(cmd);
         break;
+      case 'bound_chat_ensure':
+        result = await ensureChatPage(cmd);
+        break;
+      case 'bound_chat_visible':
       case 'bound_chat_structure':
       case 'bound_chat_inbox_list':
       case 'bound_chat_inbox_open':
@@ -287,12 +291,41 @@ async function executeCommand(cmd) {
   }
 }
 
-// executeCommand is awaited under the same pollInFlight guard as collection.
+// Keep navigation separate from conversation selection, preview and send commands.
+const CHAT_URL = 'https://www.zhipin.com/web/geek/chat';
+const isChat = url => /^https:\/\/www\.zhipin\.com\/web\/geek\/chat(?:[?#]|$)/.test(url || '');
+async function chatTabs() {
+  return (await chrome.tabs.query({})).filter(tab => isChat(tab.url) || isChat(tab.pendingUrl));
+}
+
+// The bridge dispatches one command at a time. Never navigate or close a user's tab.
+async function ensureChatPage(cmd) {
+  const tabs = await chatTabs();
+  const focus = cmd.focus === true;
+  if (tabs.length > 1) return {success:false,error:'有多个 BOSS 聊天页。请保留一个，再点同步消息。'};
+  if (!(Date.now() < cmd.expires_at * 1000)) return {success:false,error:'打开请求已过期，请重新同步。'};
+  const tab = tabs[0] || await chrome.tabs.create({url:CHAT_URL, active:focus});
+  if (tabs.length && focus) {
+    await chrome.tabs.update(tab.id,{active:true});
+    await chrome.windows.update(tab.windowId,{focused:true});
+  }
+  for (let i=0; i<40 && Date.now()<cmd.expires_at*1000; i++) {
+    const current = await chrome.tabs.get(tab.id);
+    if (!current.pendingUrl && current.status==='complete' && isChat(current.url)) {
+      return {success:true,data:{state:tabs.length?'reused':'opened'}};
+    }
+    if (!current.pendingUrl && current.status==='complete' && current.url && current.url!=='about:blank') {
+      return {success:false,error:'BOSS 页面已跳转，请在 Chrome 确认登录或完成验证。'};
+    }
+    await new Promise(resolve=>setTimeout(resolve,250));
+  }
+  return {success:false,error:'聊天页仍在加载，请稍后点同步消息。'};
+}
+
 async function handleBoundChat(cmd) {
-  const tabs = (await chrome.tabs.query({url: 'https://www.zhipin.com/web/geek/chat*'}))
-    .filter(tab => /^https:\/\/www\.zhipin\.com\/web\/geek\/chat(?:[?#]|$)/.test(tab.url));
+  const tabs = await chatTabs();
   const tab = tabs[0];
-  if (tabs.length !== 1 || tab.pendingUrl || tab.status !== 'complete' ||
+  if (tabs.length !== 1 || !isChat(tab.url) || tab.pendingUrl || tab.status !== 'complete' ||
       (['bound_chat_send', 'bound_chat_inbox_open'].includes(cmd.type) && (tab.id !== cmd.expected?.tab_id || tab.url !== cmd.expected?.url))) {
     return { success: true, data: {status: 'failed', error: '请只保留一个已打开并加载完成的 BOSS 聊天标签页。'} };
   }

@@ -86,6 +86,24 @@ class InboxTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data['snapshot']['conversation_id'], id)
         return dict(conversation_id=id, anchor=data['snapshot']['anchor'], review_token=data['review_token'])
 
+    async def test_auto_open_is_not_a_sync_or_send(self):
+        await self.post('chat-page', code=409)
+        self.browser.assert_not_awaited()
+        bridge = chat.extension_bridge
+        bridge.extension_version = '1.6.17'
+        bridge.logged_in, bridge.security_check = True, False
+        self.browser.side_effect = None
+        self.browser.return_value = {'success':True, 'data':{'state':'opened'}}
+        self.assertEqual(await self.post('chat-page'), {'state':'opened'})
+        self.assertEqual(self.browser.await_args.args[0], 'bound_chat_ensure')
+        self.assertFalse(self.browser.await_args.kwargs['focus'])
+        self.browser.return_value = {'success':True, 'data':{'snippets':['可见文本']}}
+        self.assertEqual(await self.post('visible'), {'snippets':['可见文本']})
+        self.assertEqual(await self.get(''), [])
+        bridge.security_check = True
+        await self.post('chat-page', code=409)
+        self.assertEqual(self.browser.await_count, 2)
+
     async def test_only_observe_next_incoming_on_current_panel(self):
         await self.post('sync')
         target = await self.open('c')

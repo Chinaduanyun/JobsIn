@@ -187,6 +187,18 @@
       reply({success:true,data:{listMarkers:document.querySelectorAll('[data-chat-list]').length,rowMarkers:document.querySelectorAll('[data-chat-row]').length,frames:document.querySelectorAll('iframe').length,shapes:Object.fromEntries(shapes)}});
       return;
     }
+    if (message.action === 'bound_chat_visible') {
+      try {
+        assertPage();
+        // Real BOSS markup observed on Mlinux. These visible snippets are NOT identities.
+        const root = one(document, '.chat-user .user-list .user-list-content', '没有读到会话列表，请在 BOSS 确认页面已加载。');
+        const snippets = [...root.querySelectorAll('.friend-content')].filter(visible)
+          .slice(0,100).map(node => (node.innerText || '').trim().slice(0,500)).filter(Boolean);
+        if (!snippets.length) throw new Error('暂时无法读取列表，请在 BOSS 核对。');
+        reply({success:true,data:{snippets}});
+      } catch (error) { reply({success:false,error:error.message}); }
+      return;
+    }
     if (message.action === 'bound_chat_inbox_list') {
       try { reply({success: true, data: {document_id: documentId, url: location.href, items: listRows().map(({item}) => item)}}); }
       catch (error) { reply({success: false, error: error.message}); }

@@ -65,6 +65,42 @@ async def list_inbox():
         return [summary(row) for row in rows]
 
 
+class ChatPageRequest(BaseModel):
+    focus: StrictBool = False
+
+
+@router.post('/inbox/chat-page')
+async def chat_page(data: ChatPageRequest):
+    # Opening a tab must not select a conversation or initiate a send.
+    async with chat._lock:
+        bridge = chat.extension_bridge
+        if not bridge.connected:
+            raise HTTPException(409, '请先连接 Chrome 扩展。')
+        if bridge.extension_version != '1.6.17':
+            raise HTTPException(409, '自动打开聊天页需要重新加载 JobsIn 扩展 1.6.17。')
+        if not bridge.logged_in or bridge.security_check:
+            raise HTTPException(409, '请先在 Chrome 登录 BOSS 或完成验证。')
+        result = await chat.browser_command('bound_chat_ensure', bridge.extension_session, focus=data.focus)
+        if result.get('state') not in ('opened', 'reused'):
+            raise HTTPException(409, '未能确认聊天页状态，请检查 Chrome。')
+        return {'state': result['state']}
+
+
+@router.post('/inbox/visible')
+async def visible_snippets():
+    # Unverified text is transient and never enters the recipient or draft tables.
+    async with chat._lock:
+        bridge = chat.extension_bridge
+        if bridge.extension_version != '1.6.17' or not bridge.logged_in or bridge.security_check:
+            raise HTTPException(409, '请检查登录和扩展版本。')
+        data = await chat.browser_command('bound_chat_visible', bridge.extension_session)
+        snippets = data.get('snippets')
+        if not isinstance(snippets, list) or not 1 <= len(snippets) <= 100 or not all(
+                isinstance(s, str) and 0 < len(s) <= 500 for s in snippets):
+            raise HTTPException(409, '未能读取列表预览。')
+        return {'snippets': snippets}
+
+
 @router.post('/inbox/inspect-structure')
 async def inspect_structure():
     async with chat._lock:
