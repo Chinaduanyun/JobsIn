@@ -52,7 +52,7 @@ export default function InboxPage() {
   const locked = busy || opening || loading
   const unsafe = attempt?.status === 'unknown' || attempt?.status === 'sending'
   const target = { conversation_id: opened?.snapshot.conversation_id, anchor: opened?.snapshot.anchor, review_token: opened?.review_token }
-  const eligible = !!bridge?.connected && bridge.logged_in && !bridge.security_check && !!opened && !!opened.snapshot.company && !!opened.snapshot.job_title && opened.snapshot.messages.every(m => m.direction !== 'unknown')
+  const eligible = !!bridge?.connected && bridge.logged_in && !bridge.security_check && !!opened && opened.can_send!==false && !!opened.snapshot.company && !!opened.snapshot.job_title && opened.snapshot.messages.every(m => m.direction !== 'unknown')
 
   useEffect(() => {
     const controller = new AbortController()
@@ -75,7 +75,11 @@ export default function InboxPage() {
         if(!attempted && pageSupported(status) && status.logged_in && !status.security_check && !guard.current && document.visibilityState==='visible'){
           attempted=true;setOpening(true)
           const result=await request<{state:string}>('/inbox/chat-page',{focus:false},controller.signal)
-          setPageState(result.state==='opened'?'已在 Chrome 新建 BOSS 聊天页':'已找到 BOSS 聊天页')
+          if(status.version==='1.6.18' && !controller.signal.aborted && !guard.current){
+            initial.current?.abort();setLoading(false)
+            const rows=await request<Item[]>('/inbox/sync',{},controller.signal)
+            if(!controller.signal.aborted){setItems(rows);setSyncFailed(false);setPageState('已更新 BOSS 会话')}
+          } else setPageState(result.state==='opened'?'已在 Chrome 新建 BOSS 聊天页':'已找到 BOSS 聊天页')
         }
       } catch(e){if(!controller.signal.aborted)setPageState(e instanceof Error?e.message:'请检查 Chrome')}
       finally{if(!controller.signal.aborted){setOpening(false);timer=window.setTimeout(check,8000)}}
@@ -197,6 +201,7 @@ export default function InboxPage() {
       </div>
     </header>
     {bridge&&!canOpen&&<div className="mail-notice">{!bridge.connected?'请连接 Chrome 扩展后再同步。':!ready?'请在 Chrome 中登录 BOSS 或完成验证。':'自动打开需要扩展 1.6.17。请在 Chrome 扩展管理页重新加载 JobsIn 助手，并刷新旧聊天页。'} <Link to="/settings#browser">查看连接设置 →</Link></div>}
+    {canOpen && bridge?.version==='1.6.17' && <p className="mail-notice">请重新加载 JobsIn 助手并刷新 BOSS 聊天页，使用新版会话读取功能。</p>}
     {canOpen && pageState && <p className="mail-hint" role="status">{pageState}</p>}
     {error && <p role="alert" className="mail-notice">{error}</p>}
     {snippets.length>0?<BossSummaries key={summaryRevision} rows={snippets} connected={canOpen} locked={locked} onDirty={value=>{summaryDirty.current=value}}/>:<>
@@ -232,7 +237,7 @@ export default function InboxPage() {
       <label>回复正文 <textarea rows={4} maxLength={1500} value={text} disabled={locked} onChange={e => {
         setText(e.target.value); if (attempt?.status === 'preview') setAttempt(undefined)
       }} /></label>
-      {!eligible && <p>消息方向或会话资料无法核实，不能在此发送。</p>}
+      {!eligible && <p>可以根据记录拟稿。请复制回复，回到 BOSS 核对联系人并发送。</p>}
       {eligible && !unsafe && !syncFailed && opened.summary.pending_reply === true && !text && !attempt &&
         <QuickReply opened={opened} locked={locked} send={()=>void run(()=>sendGreeting(opened))}/>}
       {eligible && !unsafe && !syncFailed && !text && (!attempt || attempt.status==='sent') && opened.summary.pending_reply === false && <div className="quick-reply">
@@ -241,12 +246,12 @@ export default function InboxPage() {
         <blockquote>{greetingReply}</blockquote>
         {watching ? <button type="button" onClick={()=>watch.current?.abort()}>停止等待</button> : <button type="button" disabled={locked} onClick={()=>armOnce(opened)}>授权自动回复一次</button>}
       </div>}
-      <button type="button" disabled={locked || syncFailed || unsafe || !eligible || !text.trim() || attempt?.status === 'preview'} onClick={() => void run(async () => {
+      {eligible && <button type="button" disabled={locked || syncFailed || unsafe || !text.trim() || attempt?.status === 'preview'} onClick={() => void run(async () => {
         if (attempt?.status === 'preview') setAttempt(undefined)
         const review = await request<Attempt>('/inbox/send-preview', { ...target, text })
         if (review.status !== 'preview' || !matchesReview(review, opened.snapshot, text)) throw new Error('预览与当前会话或正文不一致，请重新读取。')
         setAttempt(review)
-      })} className="primary-button">预览发送</button><small> {text.length} / 1500</small>
+      })} className="primary-button">预览发送</button>}<small> {text.length} / 1500</small>
       </div>
     </section>}
     {attempt && <ChatReview attempt={attempt} disabled={locked || (attempt.status==='preview'&&(!ready||syncFailed))} onResolve={() => void run(async () => {

@@ -26,8 +26,10 @@
   const assertPage = () => {
     if (location.origin !== 'https://www.zhipin.com' || location.pathname !== '/web/geek/chat') fail();
   };
+  const native = () => globalThis.jobsInBossDOM && document.querySelector('.chat-user .user-list .user-list-content');
   function listRows() {
     assertPage();
+    if (native()) return globalThis.jobsInBossDOM.rows();
     const list = one(document, '[data-chat-list]', '当前页面不支持安全同步：无法识别唯一的会话列表。这不代表没有消息，请在 BOSS 查看。');
     const seen = new Set();
     const nodes = [...list.querySelectorAll('[data-chat-row]')].filter(visible);
@@ -53,6 +55,12 @@
     if (expected.document_id !== documentId || expected.url !== location.href || !(Date.now() < expires_at * 1000)) fail();
     const rows = listRows().filter(({item}) => item.conversation_id === expected.conversation_id && item.recruiter_id === expected.recruiter_id);
     if (rows.length !== 1) throw new Error('无法在可见列表中核实所选会话和招聘者，请重新同步。');
+    if (native()) {
+      const result = await globalThis.jobsInBossDOM.open(rows[0], expires_at * 1000);
+      assertPage();
+      if (location.href !== expected.url || Date.now() >= expires_at*1000) fail();
+      return {...result.snapshot, document_id:documentId, can_send:result.canSend};
+    }
     const {node, item} = rows[0];
     const active = '[data-conversation-id][data-recruiter-id][data-chat-active="true"]';
     const matchesTarget = root => root.dataset.conversationId === expected.conversation_id && root.dataset.recruiterId === expected.recruiter_id;
@@ -82,6 +90,11 @@
   }
   function read(receiptMode = false, readonly = false) {
     assertPage();
+    if (native()) {
+      const result = globalThis.jobsInBossDOM.read(receiptMode, readonly);
+      result.snapshot.document_id = documentId;
+      return result;
+    }
     const root = one(document, '[data-conversation-id][data-recruiter-id][data-chat-active="true"]',
       '无法核实当前收件人。请在 BOSS 手动选中对应会话；若已选中，当前页面可能不支持核验。');
     if (root.parentElement?.closest(owner)) fail();
@@ -127,8 +140,26 @@
       const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
       if ([...new Uint8Array(hash)].map(b => b.toString(16).padStart(2, '0')).join('') !== text_hash) fail();
       if (!attempt_id || seen.has(attempt_id)) return { status: 'unknown' };
-      const {root, snapshot} = read();
+      const {root, snapshot, native: realPage} = read();
       if (!matches(snapshot, expected) || !Number.isFinite(deadline) || Date.now() >= deadline * 1000) fail();
+      if (realPage) {
+        const {input,button}=globalThis.jobsInBossDOM.controls(root);
+        if (input.textContent.trim() || input.querySelector('img,video,a,[contenteditable="false"]')) fail();
+        seen.add(attempt_id);
+        input.focus();
+        const focused=read();
+        if(focused.root!==root || !matches(focused.snapshot,expected) || input.textContent.trim() || !input.isConnected)fail();
+        touched=true;
+        input.textContent=text;
+        input.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText',data:text}));
+        await new Promise(resolve=>setTimeout(resolve,120));
+        const after=read();
+        const controls=globalThis.jobsInBossDOM.controls(after.root);
+        if(after.root!==root || !matches(after.snapshot,expected) || controls.input!==input || controls.button!==button ||
+            input.textContent!==text || button.disabled || button.classList.contains('disabled') ||
+            button.getAttribute('aria-disabled')==='true' || Date.now()>=deadline*1000)fail();
+        button.click();
+      } else {
       const input = owns(root, one(root, 'textarea[data-chat-composer]'));
       const button = owns(root, one(root, 'button[type="button"][data-chat-send]'));
       if (input.value || input.disabled || input.readOnly || button.getAttribute('aria-disabled') === 'true') fail();
@@ -143,6 +174,7 @@
           owns(root, one(root, 'button[type="button"][data-chat-send]')) !== button || button.disabled ||
           button.getAttribute('aria-disabled') === 'true') fail();
       button.click();
+      }
       let pendingId;
       for (let i = 0; i < 20; i++) {
         await new Promise(resolve => setTimeout(resolve, 250));
@@ -184,7 +216,10 @@
         const key = `${el.localName}.${classes.slice(0, 5).join('.')}[${attrs.join(',')}]`;
         if (shapes.has(key) || shapes.size < 180) shapes.set(key, (shapes.get(key) || 0) + 1);
       }
-      reply({success:true,data:{listMarkers:document.querySelectorAll('[data-chat-list]').length,rowMarkers:document.querySelectorAll('[data-chat-row]').length,frames:document.querySelectorAll('iframe').length,shapes:Object.fromEntries(shapes)}});
+      const panel = document.querySelector('.chat-conversation');
+      const selected = document.querySelector('.friend-content.selected');
+      const describe = root => root ? [root,...root.querySelectorAll('*')].filter(el=>!el.closest('.chat-record,.chat-editor,.chat-recommend-position')).slice(0,90).map(el=>({tag:el.localName,classes:[...el.classList].filter(c=>/^[a-z-]{2,40}$/i.test(c)).slice(0,4),attrs:el.getAttributeNames().filter(a=>/^(id|href|title|data-[a-z-]+)$/.test(a)).slice(0,8)})) : [];
+      reply({success:true,data:{selected:describe(selected),panel:describe(panel),listMarkers:document.querySelectorAll('[data-chat-list]').length,rowMarkers:document.querySelectorAll('[data-chat-row]').length,frames:document.querySelectorAll('iframe').length,shapes:Object.fromEntries(shapes)}});
       return;
     }
     if (message.action === 'bound_chat_visible') {

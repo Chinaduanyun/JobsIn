@@ -10,7 +10,7 @@ import tempfile
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-EXTENSION = ('manifest.json', 'content.js', 'chat.js', 'background.js', 'popup.js', 'popup.html')
+EXTENSION = ('manifest.json', 'content.js', 'boss-chat-dom.js', 'chat.js', 'background.js', 'popup.js', 'popup.html')
 
 
 def target():

@@ -62,7 +62,7 @@ def summary(row):
 async def list_inbox():
     async with chat.async_session() as db:
         rows = (await db.execute(select(InboxConversation).order_by(InboxConversation.synced_at.desc(), InboxConversation.position).limit(100))).scalars()
-        return [summary(row) for row in rows]
+        return [summary(row) for row in rows if row.source or not row.conversation_id.startswith('panel:')]
 
 
 class ChatPageRequest(BaseModel):
@@ -76,8 +76,8 @@ async def chat_page(data: ChatPageRequest):
         bridge = chat.extension_bridge
         if not bridge.connected:
             raise HTTPException(409, '请先连接 Chrome 扩展。')
-        if bridge.extension_version != '1.6.17':
-            raise HTTPException(409, '自动打开聊天页需要重新加载 JobsIn 扩展 1.6.17。')
+        if bridge.extension_version not in {'1.6.17', '1.6.18'}:
+            raise HTTPException(409, '请在 Chrome 中重新加载最新版 JobsIn 助手。')
         if not bridge.logged_in or bridge.security_check:
             raise HTTPException(409, '请先在 Chrome 登录 BOSS 或完成验证。')
         result = await chat.browser_command('bound_chat_ensure', bridge.extension_session, focus=data.focus)
@@ -91,7 +91,7 @@ async def visible_snippets():
     # Unverified text is transient and never enters the recipient or draft tables.
     async with chat._lock:
         bridge = chat.extension_bridge
-        if bridge.extension_version != '1.6.17' or not bridge.logged_in or bridge.security_check:
+        if bridge.extension_version not in {'1.6.17', '1.6.18'} or not bridge.logged_in or bridge.security_check:
             raise HTTPException(409, '请检查登录和扩展版本。')
         data = await chat.browser_command('bound_chat_visible', bridge.extension_session)
         snippets = data.get('snippets')
@@ -177,7 +177,9 @@ async def open_conversation(data: Conversation):
             if session != chat.extension_bridge.extension_session:
                 raise chat.stale()
             expected = {**source, 'conversation_id': row.conversation_id, 'recruiter_id': row.recruiter_id}
-            snap = chat.parse_snapshot(await chat.browser_command('bound_chat_inbox_open', session, expected=expected), readonly=True)
+            raw = await chat.browser_command('bound_chat_inbox_open', session, expected=expected)
+            snap = chat.parse_snapshot(raw, readonly=True)
+            can_send = raw.get('can_send', True) is True and not snap.conversation_id.startswith('panel:')
             if any(getattr(snap, name) != expected[name] for name in expected):
                 raise chat.stale()
             last = snap.messages[-1]
@@ -196,7 +198,8 @@ async def open_conversation(data: Conversation):
                 ChatAttempt.status.in_(['sending', 'unknown', 'sent', 'failed'])).order_by(
                     case((ChatAttempt.status.in_(['sending', 'unknown']), 0), else_=1),
                     ChatAttempt.expires_at.desc()).limit(1))).scalars().first()
-        return {**await read(data.conversation_id), 'last_attempt': chat.public(attempt) if attempt else None}
+        return {**await read(data.conversation_id), 'can_send': can_send,
+                'last_attempt': chat.public(attempt) if attempt else None}
 
 
 async def revision(data, session=None):
@@ -273,6 +276,8 @@ async def preview(data: chat.Preview):
         if session is None:
             raise chat.stale()
         snap = await revision(data, session)
+        if snap.conversation_id.startswith('panel:'):
+            raise HTTPException(409, '只能读取当前聊天记录，请复制草稿后到 BOSS 发送。')
         if await chat.current(session) != snap:
             raise chat.stale()
         return await chat.create_preview(0, data, snap, 'inbox')

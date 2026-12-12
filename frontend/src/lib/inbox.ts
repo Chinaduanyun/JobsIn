@@ -7,13 +7,13 @@ export type Item = {
 }
 export type Draft = {reply:string; basis:string; needs_confirmation:string}
 export type Opened = {
-  review_token:string; summary:Item; last_attempt:Attempt|null
+  review_token:string; summary:Item; last_attempt:Attempt|null; can_send?:boolean
   snapshot: Recipient & {complete:boolean; messages:{id:string; direction:string; text:string; truncated:boolean}[]}
 }
 export type Prepared = {conversation_id:string; anchor:string; draft?:Draft; error?:string}
 export type Bridge = {connected:boolean; version:string; logged_in:boolean; security_check:boolean}
 export const chatURL = 'https://www.zhipin.com/web/geek/chat'
-export const pageSupported = (bridge?:Bridge) => !!bridge?.connected && bridge.version === '1.6.17'
+export const pageSupported = (bridge?:Bridge) => !!bridge?.connected && ['1.6.17','1.6.18'].includes(bridge.version)
 export function connection(bridge?:Bridge) {
   if (!bridge) return '正在检查连接'
   if (!bridge.connected) return '扩展未连接'
