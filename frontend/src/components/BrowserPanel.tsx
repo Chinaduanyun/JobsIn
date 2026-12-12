@@ -5,7 +5,8 @@ import { Badge } from '@/components/ui/badge'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { browser as browserApi } from '@/lib/api'
 import type { BrowserStatus } from '@/types'
-import { Monitor, LogIn, CheckCircle, Loader2, RefreshCw, Cookie } from 'lucide-react'
+import LocalFolders from './LocalFolders'
+import { Monitor, LogIn, CheckCircle, Loader2, RefreshCw } from 'lucide-react'
 
 export default function BrowserPanel() {
   const [status, setStatus] = useState<BrowserStatus>({
@@ -15,6 +16,7 @@ export default function BrowserPanel() {
     mode: 'idle',
     cookies_count: 0,
   })
+  const [connection, setConnection] = useState<'checking'|'failed'|'ready'>('checking')
   const [loading, setLoading] = useState('')
   const [error, setError] = useState('')
 
@@ -22,8 +24,9 @@ export default function BrowserPanel() {
     try {
       const s = await browserApi.status()
       setStatus(s)
+      setConnection('ready')
     } catch {
-      // ignore
+      setConnection('failed')
     }
   }, [])
 
@@ -89,15 +92,7 @@ export default function BrowserPanel() {
             <Monitor className="h-4 w-4" /> 浏览器 & 登录
           </CardTitle>
           <div className="flex items-center gap-2">
-            <Badge variant={status.logged_in ? 'default' : 'secondary'}>
-              {status.logged_in ? '已登录' : '未登录'}
-            </Badge>
-            {status.cookies_count > 0 && (
-              <Badge variant="outline" className="text-xs">
-                <Cookie className="h-3 w-3 mr-1" />
-                {status.cookies_count} cookies
-              </Badge>
-            )}
+            <Badge variant="secondary">{connection === 'checking' ? '正在检查' : connection === 'failed' ? '工作台离线' : !status.launched ? '扩展未连接' : status.security_check ? '等待验证' : status.logged_in ? '已登录' : '未登录'}</Badge>
           </div>
         </div>
       </CardHeader>
@@ -108,7 +103,11 @@ export default function BrowserPanel() {
           </Alert>
         )}
 
-        {/* 未登录状态 */}
+        <LocalFolders />
+        {connection === 'failed' && <p role="alert">无法连接本机工作台，请重新启动 JobsIn。恢复后会自动检查。</p>}
+        {connection === 'ready' && !status.launched && <p>等待 Chrome 连接。请确认扩展已启用，且正在使用安装扩展的浏览器。更新扩展后，刷新打开的 BOSS 页面。</p>}
+        {connection === 'ready' && status.launched && status.security_check && <p role="alert">请在 BOSS 页面完成安全验证，再回到这里查看状态。</p>}
+        {connection === 'ready' && status.launched && !status.security_check && <>
         {!status.logged_in && status.mode !== 'login' && (
           <div className="rounded-lg border p-3 space-y-2">
             <p className="text-sm font-medium">登录 Boss 直聘</p>
@@ -181,6 +180,7 @@ export default function BrowserPanel() {
           </div>
         )}
 
+        </>}
         {/* 持久化提示 */}
         {status.logged_in && (
           <p className="text-xs text-muted-foreground">

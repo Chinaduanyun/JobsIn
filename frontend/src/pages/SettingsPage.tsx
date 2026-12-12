@@ -13,9 +13,12 @@ import BrowserPanel from '@/components/BrowserPanel'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 
 const configFields = [
+  { key: 'ai_base_url', label: '接口基础地址 (Base URL)', type: 'text', placeholder: 'https://example.com/v1', hint: '自动追加 /chat/completions，请仅使用可信地址，建议使用 HTTPS。' },
+  { key: 'ai_model', label: 'AI 模型', type: 'text', placeholder: '服务商提供的模型 ID' },
   { key: 'ai_api_key', label: 'AI API Key', type: 'password', placeholder: 'sk-...' },
-  { key: 'ai_base_url', label: 'AI Base URL', type: 'text', placeholder: 'https://api.siliconflow.cn/v1' },
-  { key: 'ai_model', label: 'AI 模型', type: 'text', placeholder: 'Qwen/Qwen2.5-72B-Instruct' },
+  { key: 'ai_timeout', label: '请求超时（秒）', type: 'number', placeholder: '60', hint: '1–300 秒' },
+  { key: 'ai_max_tokens', label: '最大输出 Token 数', type: 'number', placeholder: '4096', hint: '1–131072，不超过模型限制' },
+  { key: 'ai_temperature', label: '温度', type: 'text', placeholder: '留空不发送', hint: 'auto 按任务自动调整，也可输入 0–2。不支持温度的模型请留空。' },
   { key: 'ai_concurrency', label: 'AI 并发数', type: 'number', placeholder: '1', hint: '批量分析/文案生成时的并发请求数，1-20' },
   { key: 'daily_apply_limit', label: '每日投递上限', type: 'number', placeholder: '50' },
 ]
@@ -39,6 +42,8 @@ export default function SettingsPage() {
   const [extConnected, setExtConnected] = useState(false)
   const [copyHint, setCopyHint] = useState('')
   const [saving, setSaving] = useState(false)
+  const [testing, setTesting] = useState(false)
+  const [testResult, setTestResult] = useState('')
   const [loaded, setLoaded] = useState(false)
 
   useEffect(() => {
@@ -55,6 +60,20 @@ export default function SettingsPage() {
     return () => clearInterval(timer)
   }, [])
 
+  const handleTest = async () => {
+    setTesting(true)
+    setError('')
+    setTestResult('')
+    try {
+      await configApi.test(cfg)
+      setTestResult('连接成功。本次测试不会保存配置。')
+    } catch (e) {
+      setError(e instanceof Error && !(e instanceof TypeError) ? e.message : '无法连接本机服务，请检查启动窗口')
+    } finally {
+      setTesting(false)
+    }
+  }
+
   const handleSave = async () => {
     if (saving || !loaded) return
     setSaving(true)
@@ -68,7 +87,7 @@ export default function SettingsPage() {
       setSaved(true)
 
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : '保存失败，请重试')
+      setError(e instanceof Error && !(e instanceof TypeError) ? e.message : '保存失败，请检查本机服务后重试')
     } finally {
       setSaving(false)
     }
@@ -133,30 +152,52 @@ export default function SettingsPage() {
         <BrowserPanel />
       </div>
 
-      <fieldset disabled={!loaded || saving} className="min-w-0 space-y-6" onChange={() => setSaved(false)}>
+      <fieldset disabled={!loaded || saving || testing} className="min-w-0 space-y-6" onChange={() => { setSaved(false); setTestResult(''); setError('') }}>
       {/* AI Config */}
       <Card id="model">
         <CardHeader>
           <CardTitle className="text-base">AI 配置</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          <p className="text-sm text-muted-foreground">密钥：{cfg.ai_key_configured === 'true' ? '已配置' : '未配置'}。只写不读；留空保留现有密钥。</p>
+          <p className="text-sm text-muted-foreground">密钥：{cfg.ai_key_configured === 'true' ? '已配置' : '未配置'}。只写不读；同一接口留空保留原密钥，切换服务商或地址须填写新密钥。</p>
           <p className="text-sm text-muted-foreground">这些信息由模型服务商提供，不是 BOSS 密码。使用云模型时，分析所需的简历和岗位内容会发给该服务商，可能产生费用。只想整理岗位？<Link className="underline" to="/">跳过，返回首页</Link></p>
+          <Label htmlFor="ai_provider">模型服务商</Label>
+          <select id="ai_provider" className="w-full rounded-md border bg-background p-2 text-sm"
+            value={cfg.ai_provider || 'deepseek'} onChange={e => {
+              const provider = e.target.value
+              const preset = provider === 'deepseek'
+                ? { ai_base_url: 'https://api.deepseek.com', ai_model: 'deepseek-flash' }
+                : provider === 'openai'
+                  ? { ai_base_url: 'https://api.openai.com/v1', ai_model: 'gpt-4o-mini' }
+                  : { ai_base_url: '', ai_model: '' }
+              setCfg({ ...cfg, ...preset, ai_provider: provider, ai_api_key: '' })
+            }}>
+            <option value="deepseek">DeepSeek 官方（Flash）</option>
+            <option value="openai">OpenAI 官方</option>
+            <option value="custom">自定义（兼容 OpenAI）</option>
+          </select>
           {configFields.map((f) => (
             <div key={f.key}>
               <Label htmlFor={f.key}>{f.label}</Label>
               <Input
                 id={f.key}
                 type={f.type}
+                readOnly={f.key === 'ai_base_url' && cfg.ai_provider !== 'custom'}
+                autoComplete={f.type === 'password' ? 'new-password' : undefined}
                 placeholder={f.placeholder}
                 value={cfg[f.key] || ''}
-                onChange={(e: ChangeEvent<HTMLInputElement>) => setCfg({ ...cfg, [f.key]: e.target.value })}
+                onChange={(e: ChangeEvent<HTMLInputElement>) => setCfg({ ...cfg, [f.key]: e.target.value,
+                  ...(f.key === 'ai_base_url' ? { ai_api_key: '' } : {}) })}
               />
               {'hint' in f && f.hint && (
                 <p className="text-xs text-muted-foreground mt-1">{f.hint}</p>
               )}
             </div>
           ))}
+          <p className="text-xs text-muted-foreground">测试使用当前表单，仅发送“Reply OK”，不发送简历或岗位，可能产生少量费用。</p>
+          <Button variant="outline" onClick={handleTest}>{testing ? '测试中…' : '测试连接'}</Button>
+          {testResult && <p role="status">{testResult}</p>}
+          {error && <p className="text-sm text-destructive">{error}</p>}
         </CardContent>
       </Card>
 
@@ -189,7 +230,7 @@ export default function SettingsPage() {
         </CardContent>
       </Card>
       </fieldset>
-      {saved && <p role="status">设置已保存，尚未测试模型连接。<Link to="/" className="underline">回首页继续</Link></p>}
+      {saved && <p role="status">设置已保存。<Link to="/" className="underline">回首页继续</Link></p>}
     </div>
   )
 }

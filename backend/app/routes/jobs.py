@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select, func
 
 from app.database import get_session
+from app.services.job_screening import posting_key
 from app.models import Job, JobAnalysis, Application
 
 router = APIRouter()
@@ -130,25 +131,18 @@ async def list_recommendations(
         ).distinct()
         stmt = stmt.where(~Job.id.in_(applied_job_ids))
 
-    stmt = (
-        stmt.order_by(desc(JobAnalysis.overall_score))
-        .offset((page - 1) * size)
-        .limit(size)
-    )
-    result = await session.execute(stmt)
-    rows = result.all()
-
-    count_stmt = (
-        select(func.count())
-        .select_from(Job)
-        .where(Job.id.in_(select(JobAnalysis.job_id).distinct()))
-    )
-    if exclude_applied:
-        applied_job_ids = select(Application.job_id).where(
-            Application.status.in_(["sent", "recorded", "sending"])
-        ).distinct()
-        count_stmt = count_stmt.where(~Job.id.in_(applied_job_ids))
-    total = (await session.execute(count_stmt)).scalar()
+    # Suppress equivalent postings before counting and pagination, not in storage.
+    ranked = stmt.order_by(desc(JobAnalysis.overall_score), desc(JobAnalysis.id))
+    result = await session.stream(ranked.execution_options(yield_per=100))
+    rows, seen = [], set()
+    async for job, analysis in result:
+        key = posting_key(job)
+        if key in seen:
+            continue
+        if (page - 1) * size <= len(seen) < page * size:
+            rows.append((job, analysis))
+        seen.add(key)
+    total = len(seen)
 
     job_ids = [j.id for j, _ in rows]
     app_map: dict[int, str] = {}

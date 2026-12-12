@@ -145,16 +145,73 @@ KEYWORDS_PROMPT = """\
 """
 
 
+# https://api-docs.deepseek.com/ (OpenAI-compatible Chat Completions)
+PROVIDERS = {
+    'deepseek': ('https://api.deepseek.com', 'deepseek-flash'),
+    'openai': ('https://api.openai.com/v1', 'gpt-4o-mini'),
+}
+AI_DEFAULTS = {
+    'ai_provider': 'deepseek', 'ai_base_url': PROVIDERS['deepseek'][0],
+    'ai_model': PROVIDERS['deepseek'][1], 'ai_api_key': '',
+    'ai_timeout': '60', 'ai_max_tokens': '4096', 'ai_temperature': 'auto',
+}
+
+
+def effective_ai_config(rows: dict) -> dict:
+    # Before provider selection existed, missing fields meant OpenAI, even
+    # when only a key was stored. Never repoint those keys to the new default.
+    legacy = not rows.get('ai_provider') and bool(
+        rows.get('ai_api_key') or 'ai_base_url' in rows or 'ai_model' in rows
+    )
+    provider = rows.get('ai_provider') or ('openai' if legacy else 'deepseek')
+    url, model = PROVIDERS.get(provider, ('', ''))
+    cfg = {key: rows.get(key, default) for key, default in AI_DEFAULTS.items()}
+    cfg['ai_base_url'] = rows.get('ai_base_url', url).rstrip('/')
+    cfg['ai_model'] = rows.get('ai_model', model)
+    if legacy:
+        provider = next((p for p, (base, _) in PROVIDERS.items()
+                         if cfg['ai_base_url'] == base), 'custom')
+    cfg['ai_provider'] = provider
+    return cfg
+
+
+def validate_ai_config(cfg: dict) -> None:
+    provider = cfg['ai_provider']
+    if provider not in (*PROVIDERS, 'custom'):
+        raise ValueError('请选择支持的 AI 服务商')
+    base = cfg['ai_base_url']
+    try:
+        url = httpx.URL(base)
+    except httpx.InvalidURL:
+        raise ValueError('AI 接口地址格式无效') from None
+    if (url.scheme not in ('http', 'https') or not url.host or url.userinfo
+            or any(c in base for c in '?#@\\') or any(c.isspace() for c in base)):
+        raise ValueError('请输入完整的 HTTP(S) 基础地址，不含账号、查询参数或片段')
+    if provider in PROVIDERS and base != PROVIDERS[provider][0]:
+        raise ValueError('使用其他接口地址时请选择自定义服务商')
+    if not cfg['ai_model'].strip():
+        raise ValueError('请输入 AI 模型名称')
+    key = cfg['ai_api_key']
+    if key and (not key.isascii() or not key.isprintable() or ' ' in key):
+        raise ValueError('API Key 格式无效，请检查空格或特殊字符')
+    for field, title, limit in [('ai_timeout', '超时秒数', 300), ('ai_max_tokens', '最大输出 Token 数', 131072)]:
+        value = cfg[field]
+        if not value.isdecimal() or len(value) > 6 or not 1 <= int(value) <= limit:
+            raise ValueError(f'{title}须为 1 到 {limit} 的整数')
+    if cfg['ai_temperature'] not in ('', 'auto'):
+        try:
+            if not 0 <= float(cfg['ai_temperature']) <= 2:
+                raise ValueError
+        except ValueError:
+            raise ValueError('温度须在 0 到 2 之间，或留空') from None
+
+
 async def _get_ai_config() -> dict:
     """从数据库读取 AI 配置"""
     async with async_session() as session:
         result = await session.execute(select(SystemConfig))
         rows = {r.key: r.value for r in result.scalars().all()}
-    return {
-        "api_key": rows.get("ai_api_key", ""),
-        "base_url": rows.get("ai_base_url", "https://api.openai.com/v1"),
-        "model": rows.get("ai_model", "gpt-4o-mini"),
-    }
+    return effective_ai_config(rows)
 
 
 async def _chat(
@@ -164,36 +221,59 @@ async def _chat(
     temperature: float = 0.7,
 ) -> str:
     """调用 OpenAI 兼容 API"""
-    cfg = await _get_ai_config()
-    if not cfg["api_key"]:
+    return await request_chat(await _get_ai_config(), prompt, system_prompt=system_prompt,
+                              temperature=temperature)
+
+
+async def request_chat(cfg: dict, prompt: str, *, system_prompt=None, temperature=0.7, probe=False) -> str:
+    validate_ai_config(cfg)
+    if not cfg['ai_api_key']:
         raise ValueError("请先在设置页面配置 AI API Key")
 
-    url = f"{cfg['base_url'].rstrip('/')}/chat/completions"
+    url = f"{cfg['ai_base_url']}/chat/completions"
     headers = {
-        "Authorization": f"Bearer {cfg['api_key']}",
+        "Authorization": f"Bearer {cfg['ai_api_key']}",
         "Content-Type": "application/json",
     }
     messages = []
     if system_prompt:
         messages.append({"role": "system", "content": system_prompt})
     messages.append({"role": "user", "content": prompt})
-    body = {
-        "model": cfg["model"],
-        "messages": messages,
-        "temperature": temperature,
-    }
+    model = cfg['ai_model']
+    reasoning = model.startswith(('o1', 'o3', 'o4', 'gpt-5'))
+    body = {'model': model, 'messages': messages}
+    limit = int(cfg['ai_max_tokens'])
+    body['max_completion_tokens' if reasoning else 'max_tokens'] = min(limit, 16) if probe else limit
+    if cfg['ai_provider'] == 'deepseek' and model == 'deepseek-flash':
+        # Thinking mode ignores temperature and can exhaust a small probe budget.
+        body['thinking'] = {'type': 'disabled'}
+    if not reasoning and model != 'deepseek-reasoner' and cfg['ai_temperature']:
+        body['temperature'] = temperature if cfg['ai_temperature'] == 'auto' else float(cfg['ai_temperature'])
 
-    async with httpx.AsyncClient(timeout=60) as client:
-        resp = await client.post(url, json=body, headers=headers)
-        resp.raise_for_status()
-        data = resp.json()
-        try:
-            content = data["choices"][0]["message"]["content"]
-        except (KeyError, IndexError, TypeError):
-            raise ValueError("AI 接口返回格式无效，请检查模型和 API 地址")
-        if not isinstance(content, str) or not content.strip():
-            raise ValueError("AI 返回内容为空，请重试或检查模型配置")
-        return content.strip()
+    try:
+        async with httpx.AsyncClient(timeout=int(cfg['ai_timeout']), follow_redirects=False) as client:
+            resp = await client.post(url, json=body, headers=headers)
+    except httpx.TimeoutException:
+        raise ValueError('AI 请求超时，请检查网络或增加超时秒数') from None
+    except (httpx.HTTPError, httpx.InvalidURL):
+        raise ValueError('无法连接 AI 服务，请检查网络和接口地址') from None
+    if resp.status_code in (401, 403):
+        raise ValueError('AI 认证失败，请检查 API Key 和模型权限')
+    if resp.status_code == 402:
+        raise ValueError('AI 账户余额不足，请检查服务商账户')
+    if resp.status_code == 429:
+        raise ValueError('AI 请求过于频繁或额度不足，请稍后重试')
+    if not resp.is_success:
+        raise ValueError(f'AI 请求失败（HTTP {resp.status_code}），请检查接口地址、模型和参数')
+    try:
+        content = resp.json()['choices'][0]['message']['content']
+    except (KeyError, IndexError, TypeError, ValueError):
+        raise ValueError('AI 接口返回格式无效，请检查模型和 API 地址') from None
+    if not isinstance(content, str) or not content.strip():
+        raise ValueError('AI 返回内容为空，请检查模型或增加输出上限')
+    if cfg['ai_api_key'] in content:
+        raise ValueError('AI 返回内容异常，请检查服务商')
+    return content.strip()
 
 
 def _parse_analysis_json(text: str) -> dict:
@@ -215,7 +295,7 @@ def _parse_analysis_json(text: str) -> dict:
                 return json.loads(text[start:end].strip())
             except json.JSONDecodeError:
                 pass
-    raise ValueError(f"无法解析 AI 返回的 JSON: {text[:200]}")
+    raise ValueError('无法解析 AI 返回的 JSON，请检查模型或增加输出上限')
 
 
 async def analyze_job(job_id: int, before_save=None, persist=True) -> JobAnalysis:

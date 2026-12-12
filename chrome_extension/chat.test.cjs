@@ -54,7 +54,7 @@ function fixture(change = '') {
       if (++polls === 2 && change === 'pending then sent') messages.at(-1).dataset.sendStatus = 'sent';
       fn();
     }),
-    document: {querySelectorAll: s => s === '[data-chat-list]' ? [selectList] : [root]}, chrome: {runtime: {id: 'ext', onMessage: {addListener(fn) {listener = fn;}}}}});
+    document: {querySelectorAll: s => change === 'no markers' ? [] : s === '[data-chat-list]' ? [selectList] : [root]}, chrome: {runtime: {id: 'ext', onMessage: {addListener(fn) {listener = fn;}}}}});
   function invoke(action, command) {
     return new Promise(reply => listener({action, command}, {id: 'ext'}, reply));
   }
@@ -154,6 +154,16 @@ test('recycled panel identity cannot authorize the prior contact message DOM', a
     expected: {document_id: data.document_id, url: data.url, conversation_id: 'chat2', recruiter_id: 'hr2'}});
   assert.equal(opened.success, false);
   assert.equal(f.clicks(), 0);
+});
+
+test('missing markers distinguish unsupported list, unverified selection and missing rows without clicks', async () => {
+  const unsupported = fixture('no markers');
+  assert.match((await unsupported.invoke('bound_chat_inbox_list')).error, /不支持安全同步/);
+  assert.match((await unsupported.invoke('bound_chat_snapshot')).error, /手动选中/);
+  const empty = fixture();
+  empty.rows.length = 0;
+  assert.match((await empty.invoke('bound_chat_inbox_list')).error, /无法判断列表是否为空/);
+  for (const f of [unsupported, empty]) assert.equal(f.selected() + f.clicks(), 0);
 });
 
 test('no anchor means no snapshot', async () => {

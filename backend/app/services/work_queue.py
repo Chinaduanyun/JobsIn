@@ -40,7 +40,9 @@ async def fingerprint(session, kind, job_id):
         matching=next((t for t in bound if json.loads(t.result_json).get('id')==analysis.id),None)
         if not matching or matching.fingerprint!=current_digest:
             raise ValueError('分析未绑定当前档案或已过期，请重新分析后再生成文案')
-    payload = [kind, job.model_dump(mode='json', exclude={'instance_id'}), resume.content, resume.name, cfg.get('ai_base_url'), cfg.get('ai_model'), cfg.get('workspace_preferences'), analysis.id if analysis else None, 'jobsin-prompts-v2']
+    ai = ai_service.effective_ai_config(cfg)
+    generation = [ai[k] for k in ('ai_provider', 'ai_base_url', 'ai_model', 'ai_temperature', 'ai_max_tokens')]
+    payload = [kind, job.model_dump(mode='json', exclude={'instance_id'}), resume.content, resume.name, generation, cfg.get('workspace_preferences'), analysis.id if analysis else None, 'jobsin-prompts-v2']
     return hashlib.sha256(json.dumps(payload,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
 
 async def enqueue(kind, job_id, force=False):

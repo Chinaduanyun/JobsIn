@@ -148,6 +148,9 @@ export const browser = {
 
 // ===== Config =====
 export const config = {
+  test: (data: Record<string, string>) => request<{ok: boolean}>('/config/test', {
+    method: 'POST', body: JSON.stringify(data),
+  }),
   get: () => request<import('@/types').SystemConfig>('/config'),
   update: (data: Record<string, string>) => {
     return request<import('@/types').SystemConfig>('/config', {

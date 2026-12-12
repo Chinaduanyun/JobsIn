@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 
-type Attempt = { id: string; status: string; text: string; detail: string; recruiter: string; recruiter_id: string; company: string; job_title: string; anchor: string; expires_at: number }
+import { ChatFallback, ChatReview } from './ChatReview'
+import { matchesReview, resolveAttempt, type Attempt } from './chatAttempt'
 type Snapshot = { review_token: string; conversation_id: string; anchor: string; recruiter: string; recruiter_id: string; company: string; job_title: string; complete: boolean; messages: { id: string; direction: string; text: string; truncated: boolean }[]; last_attempt: Attempt | null }
-const outcomes: Record<string, string> = { preview: '待确认', sending: '正在核实发送结果', sent: '页面显示已发送（不代表已读）', failed: '未发送', unknown: '结果未知，请到 BOSS 核对，勿重发', expired: '预览已过期' }
+
 
 async function request<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
   const response = await fetch('/api' + path, {redirect: 'error', headers: {'Content-Type':'application/json'}, signal,
@@ -44,9 +45,9 @@ export function ExistingBossChat({ jobId, disabled }: { jobId: number; disabled:
 
     <p>先在 BOSS 手动打开与所选岗位对应的会话，只保留一个聊天标签页。同步不会打开聊天或发送消息。</p>
     <button type="button" disabled={locked} onClick={() => void run(async () => {
-      setSnap(undefined); setAttempt(previous => previous?.status === 'preview' ? undefined : previous); setText(''); setAdvice('')
+      setAttempt(previous => previous?.status === 'preview' ? undefined : previous)
       const current = await request<Snapshot>(base + 'sync', {})
-      setSnap(current); if (current.last_attempt) setAttempt(current.last_attempt)
+      setSnap(current); setText(''); setAdvice(''); setAttempt(current.last_attempt ?? undefined)
     })}>同步并绑定所选岗位</button>
     {snap && <>
       <p>{snap.company} · {snap.job_title} · {snap.recruiter}（{snap.recruiter_id}）</p>
@@ -65,27 +66,19 @@ export function ExistingBossChat({ jobId, disabled }: { jobId: number; disabled:
       }} /></label>
       <button type="button" disabled={locked || unsafe || !text.trim()} onClick={() => void run(async () => {
         if (attempt?.status === 'preview') setAttempt(undefined)
-        setAttempt(await request<Attempt>(base + 'send-preview', { ...target, text }))
+        const review = await request<Attempt>(base + 'send-preview', { ...target, text })
+        if (review.status !== 'preview' || !matchesReview(review, snap, text)) throw new Error('预览与当前会话或正文不一致，请重新同步。')
+        setAttempt(review)
       })}>预览发送</button>
     </>}
-    {attempt?.status === 'preview' && <div>
-      <p>收件人：{attempt.recruiter}（{attempt.recruiter_id}） · {attempt.company} · {attempt.job_title}</p>
-      <p>有效至 {new Date(attempt.expires_at * 1000).toLocaleTimeString()} · 最新消息 {attempt.anchor}</p>
-      <p style={{whiteSpace: 'pre-wrap', overflowWrap: 'anywhere'}}>{attempt.text}</p>
-      <button type="button" disabled={locked || attempt.text !== text} onClick={() => void run(async () => {
-        if (Date.now() >= attempt.expires_at * 1000) { setAttempt({ ...attempt, status: 'expired' }); return }
-        setAttempt({ ...attempt, status: 'sending', detail: '' })
-        try { setAttempt(await request<Attempt>(`/message-attempts/${attempt.id}/confirm`, {})) }
-        catch (e) { setAttempt({ ...attempt, status: 'unknown', detail: '' }); throw e }
-      })}>确认发送一次</button>
-    </div>}
-    {attempt && attempt.status !== 'preview' && <p role="status">{outcomes[attempt.status] ?? attempt.status} {attempt.detail}
-      {unsafe && <button type="button" disabled={locked} onClick={() => void run(async () => {
-        const found = await request<Attempt>(`/message-attempts/${attempt.id}`)
-        if (found.status === 'preview') setAttempt({ ...found, status: 'unknown', detail: '未查到确认结果；请到 BOSS 核对。' })
-        else setAttempt(found)
-      })}>查询结果</button>}
-    </p>}
+    {attempt && <ChatReview attempt={attempt} disabled={locked} onResolve={() => void run(async () => {
+      const confirm = attempt.status === 'preview'
+      if (confirm) setAttempt({ ...attempt, status: 'sending' })
+      const result = await resolveAttempt(attempt, confirm)
+      setAttempt(result)
+      if (result.status === 'sent') { setSnap(undefined); setText(''); setAdvice('') }
+    })} />}
+    {!busy && <ChatFallback key={text} text={unsafe ? '' : text} />}
     {busy && <p role="status">处理中…</p>}
     {error && <p role="alert">{error}</p>}
   </section>

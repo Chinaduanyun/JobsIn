@@ -84,7 +84,7 @@ async def recover():
 
 
 async def browser_command(kind, session=None, **kwargs):
-    if not extension_bridge.connected or extension_bridge.extension_version not in {'1.6.12', '1.6.13', '1.6.14', '1.6.15'}:
+    if not extension_bridge.connected or extension_bridge.extension_version not in {'1.6.12', '1.6.13', '1.6.14', '1.6.15', '1.6.16'}:
         raise HTTPException(409, '请连接最新版 JobsIn 扩展。')
     if session is None:
         session = extension_bridge.extension_session
@@ -339,27 +339,32 @@ async def confirm(attempt_id: str):
         if not claim.rowcount:
             return await outcome(attempt_id)
         status, detail, receipt_id = 'unknown', '发送结果未知；请在 BOSS 核对，勿重发。', ''
+        dispatched = False
         try:
             session = extension_bridge.extension_session
             if await current(session) != snap or time.time() >= response['expires_at']:
                 raise stale()
             if await attempt_revision(row, session) != snap:
                 raise stale()
+            dispatched = True
             result = await extension_bridge.send_command('bound_chat_send', timeout=18,
                 attempt_id=attempt_id, text=response['text'], text_hash=digest(response['text']),
                 expected=snap.model_dump(), preview_expires_at=response['expires_at'], required_session=session)
             data = result.get('data') or {}
-            if result.get('success') and data.get('status') == 'sent':
+            if extension_bridge.extension_session != session:
+                raise stale()
+            if result.get('success') is True and data.get('status') == 'sent':
                 receipt = Message.model_validate(data.get('receipt'))
                 if (data.get('attempt_id') == attempt_id and data.get('conversation_id') == snap.conversation_id
                         and data.get('recruiter_id') == snap.recruiter_id and data.get('previous_anchor') == snap.anchor
                         and receipt.direction == 'outgoing' and not receipt.truncated and receipt.id.strip()
                         and receipt.text == response['text'] and receipt.id not in {m.id for m in snap.messages}):
                     status, detail, receipt_id = 'sent', 'BOSS 页面显示已发送，不代表已读。', receipt.id
-            elif result.get('success') and data.get('status') == 'failed':
+            elif result.get('success') is True and data.get('status') == 'failed':
                 status, detail = 'failed', str(data.get('error') or '未通过发送前校验。')[:300]
         except HTTPException as error:
-            status, detail = 'failed', str(error.detail)
+            if not dispatched:
+                status, detail = 'failed', str(error.detail)
         except Exception:
             pass
         finally:

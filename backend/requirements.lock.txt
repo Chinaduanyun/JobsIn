@@ -30,3 +30,5 @@ truststore==0.10.5
 typing-inspection==0.4.5
 typing_extensions==4.16.0
 uvicorn==0.55.0
+pypdf==7.3.1
+defusedxml==0.7.1

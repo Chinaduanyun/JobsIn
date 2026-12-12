@@ -8,11 +8,11 @@ Extension 通过 HTTP 与后端通信，content script 从 DOM 提取数据。
 """
 
 import logging
-import re
 from urllib.parse import quote, urlsplit, urlunsplit
 
 from app.services.base_scraper import BaseScraper, ExtensionTransportError
 from app.services.extension_bridge import extension_bridge
+from app.services.job_screening import boss_detail_url
 
 logger = logging.getLogger(__name__)
 
@@ -122,12 +122,10 @@ class BossScraper(BaseScraper):
             if not j.get("title"):
                 continue
 
-            enc_id = ""
-            url = normalize_job_url(j.get("url", ""))
-            if url:
-                m = re.search(r'/job_detail/([^.]+)\.html', url)
-                if m:
-                    enc_id = m.group(1)
+            url = boss_detail_url(j.get("url", ""))
+            if not url:
+                continue
+            enc_id = urlsplit(url).path.split('/')[-1].removesuffix('.html')
 
             job_data = {
                 "title": j.get("title", ""),

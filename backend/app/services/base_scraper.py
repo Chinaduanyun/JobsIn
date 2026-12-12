@@ -8,7 +8,9 @@ import random
 from abc import ABC, abstractmethod
 from typing import Optional
 
+from sqlalchemy import or_, text
 from sqlmodel import select
+from app.services.job_screening import boss_detail_url, posting_url
 
 from app.database import async_session as async_session_factory
 from app.models import Job, CollectionTask, SystemConfig
@@ -176,11 +178,12 @@ class BaseScraper(ABC):
                         missing_url += 1
                         logger.debug("[%s] 列表页跳过无链接岗位: %s", self.PLATFORM, job_data.get("title", ""))
                         continue
-                    if url in page_seen_urls:
+                    key = posting_url(url)
+                    if key in page_seen_urls:
                         duplicate_in_page += 1
                         logger.debug("[%s] 列表页同页重复岗位: %s", self.PLATFORM, url)
                         continue
-                    if url in seen_urls_in_task:
+                    if key in seen_urls_in_task:
                         duplicate_in_task += 1
                         logger.debug("[%s] 列表页跨页重复岗位: %s", self.PLATFORM, url)
                         continue
@@ -189,8 +192,8 @@ class BaseScraper(ABC):
                         logger.debug("[%s] 列表页数据库已存在岗位: %s", self.PLATFORM, url)
                         continue
 
-                    page_seen_urls.add(url)
-                    seen_urls_in_task.add(url)
+                    page_seen_urls.add(key)
+                    seen_urls_in_task.add(key)
                     pending_jobs.append(job_data)
 
                 if duplicate_in_page or duplicate_in_task or duplicate_in_db or missing_url:
@@ -336,25 +339,29 @@ class BaseScraper(ABC):
     # ── 通用私有方法 ──────────────────────────────────────────
 
     async def _find_existing_job_urls(self, urls: list[str]) -> set[str]:
-        normalized_urls = {url for url in urls if url}
-        if not normalized_urls:
-            return set()
-
         async with async_session_factory() as session:
-            rows = await session.execute(
-                select(Job.url).where(Job.url.in_(normalized_urls))
-            )
-            return {url for url in rows.scalars().all() if url}
+            return await self._existing_urls(session, urls)
+
+    @staticmethod
+    async def _existing_urls(session, urls):
+        keys = {url: posting_url(url) for url in urls if url}
+        if not keys:
+            return set()
+        # Narrow legacy variants by detail path; compare full identity in Python.
+        paths = {key.split('?')[0].split('/')[-1] for key in keys.values() if boss_detail_url(key)}
+        predicates = [Job.url.in_(list(keys))]
+        predicates.extend(Job.url.contains('/job_detail/' + path, autoescape=True) for path in paths)
+        rows = await session.execute(select(Job.url).where(or_(*predicates)))
+        found = {posting_url(url) for url in rows.scalars()}
+        return {url for url, key in keys.items() if key in found}
 
     async def _save_job(self, data: dict, task_id: int) -> bool:
         """保存岗位到数据库，按 URL 去重"""
         url = data.get("url", "")
         async with async_session_factory() as session:
             if url:
-                existing = (await session.execute(
-                    select(Job).where(Job.url == url)
-                )).scalar_one_or_none()
-                if existing:
+                await session.execute(text('BEGIN IMMEDIATE'))
+                if await self._existing_urls(session, [url]):
                     return False
 
             job = Job(

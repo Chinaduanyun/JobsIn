@@ -116,6 +116,21 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await chat.confirm(row['id']))['status'], 'expired')
         self.assertFalse(self.sends)
 
+    async def test_session_change_after_dispatch_cannot_report_success(self):
+        chat.extension_bridge.extension_version = '1.6.16'
+        row = await self.preview()
+
+        async def changed(kind, **kwargs):
+            result = await self.browser(kind, **kwargs)
+            if kind == 'bound_chat_send':
+                chat.extension_bridge.extension_session = ('other', 'session')
+            return result
+
+        chat.extension_bridge.send_command.side_effect = changed
+        for _ in range(2):
+            self.assertEqual((await chat.confirm(row['id']))['status'], 'unknown')
+        self.assertEqual(len(self.sends), 1)
+
     async def test_transport_loss_is_unknown_and_blocks_new_anchor(self):
         row = await self.preview()
         self.send_result = {'success': False, 'transport_error': True}

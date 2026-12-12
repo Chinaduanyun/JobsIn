@@ -93,11 +93,11 @@ function JobPanel({id,seed,close,updated}:{id:number;seed?:WorkspaceJob;close:()
   {notice&&<p className="feedback" role="status">{notice}</p>}
   {task&&activeTask(task)&&<div className="feedback task-inline" role="status"><span>{task.kind==='analyze'?'岗位分析':'沟通草稿'}{task.status==='pending'?'等待评分队列…':'正在生成…'}</span><button onClick={async()=>{try{const t=await workspaceRequest<WorkspaceTask>('/tasks/'+encodeURIComponent(task.id)+'/cancel',{method:'POST'});if(alive.current)setTask(t)}catch(e){if(alive.current)setError(String(e))}}}>取消任务</button></div>}
   {!job?<p>正在读取岗位…</p>:<>
-   <div className="job-meta-compact"><strong className="salary">{job.salary}</strong>{facts(job.company,job.city)&&<span>{facts(job.company,job.city)}</span>}<span>{facts(job.experience,job.education)}</span>{job.collected_at&&<small className="muted">采集：{displayTime(job.collected_at)}</small>}{/^https?:\/\//i.test(job.url)&&<a className="text-link" href={job.url} target="_blank" rel="noreferrer">原始岗位 ↗</a>}</div>
+   <div className="job-meta-compact"><strong className="salary">{job.salary}</strong>{facts(job.company,job.city)&&<span>{facts(job.company,job.city)}</span>}<span>{facts(job.experience,job.education)}</span>{job.collected_at&&<small className="muted">{job.platform==='manual'?'手动保存':'采集'}：{displayTime(job.collected_at)}</small>}{/^https?:\/\//i.test(job.url)&&<a className="text-link" href={job.url} target="_blank" rel="noreferrer">原始岗位 ↗</a>}</div>
    {!!job.note&&<p className="job-note">备注：{job.note}</p>}
    <JobFacts job={job}/>
    {analysis&&<section className="job-analysis"><h3>匹配分析 <strong>{Math.round(analysis.overall_score*100)} / 100</strong></h3><p className="muted">{job.analysis_freshness==='current'?'基于当前岗位与档案':'档案或输入已变化，请重新分析'} / {displayTime(analysis.created_at)}</p><p className="job-description">{analysis.suggestion}</p><ScoreBreakdown json={analysis.scores_json}/></section>}
-   <hr/><h3>岗位原文</h3><p className="job-description">{job.description||'尚未采集岗位描述，请查看原始页面。'}</p>
+   <hr/><h3>岗位原文</h3><p className="job-description">{job.description.trim()||'尚无岗位描述。'}</p>
    <hr/><section className="draft-section"><h3>沟通草稿</h3><p className="muted">点击顶部“准备沟通”生成，在这里编辑后复制。</p><textarea aria-label="沟通草稿" ref={draftBox} rows={7} value={draft} onChange={e=>setDraft(e.target.value)} placeholder="尚未生成草稿"/><button disabled={!draft} onClick={async()=>{try{await navigator.clipboard.writeText(draft);setNotice('草稿已复制')}catch{setError('复制失败，请选择文本手动复制。')}}}>复制草稿</button></section>
   </>}
   <dialog ref={dialog} className="job-action-dialog" onCancel={e=>{if(saving)e.preventDefault();else setAction(null)}} onClose={()=>setAction(null)}>

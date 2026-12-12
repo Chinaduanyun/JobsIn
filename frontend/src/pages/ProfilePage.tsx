@@ -8,7 +8,25 @@ export default function ProfilePage(){
  const [profile,setProfile]=useState<Profile|null>(null),[name,setName]=useState(''),[content,setContent]=useState('')
  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[revision,refresh]=useState(0)
  const [suggestions,setSuggestions]=useState<Suggestions|null>(null),[suggesting,setSuggesting]=useState(false),[suggestionError,setSuggestionError]=useState(''),[keyword,setKeyword]=useState('')
+ const [preview,setPreview]=useState<string|null>(null),[importing,setImporting]=useState(false),[importError,setImportError]=useState('')
  const generation=useRef(0)
+ function editContent(text:string){
+  generation.current++;setContent(text);setSuggestions(null);setSuggesting(false);setSuggestionError('');setNotice('')
+ }
+ async function importFile(file:File){
+  setImportError('');setNotice('')
+  const format=file.name.match(/\.(pdf|docx|txt|md)$/i)?.[1].toLowerCase()
+  if(!format){setImportError('请转换为 PDF、DOCX 或 UTF-8 文本后再导入。');return}
+  if(file.size>5*1024*1024){setImportError('文件超过 5 MB，请精简后重试。');return}
+  setImporting(true)
+  try{
+   const response=await fetch('/api/resumes/import?format='+format,{method:'POST',body:file})
+   const data=await response.json()
+   if(!response.ok||typeof data.content!=='string')setImportError(typeof data.detail==='string'?data.detail:'无法解析，请重新导出或粘贴正文。')
+   else setPreview(data.content)
+  }catch{setImportError('无法连接本机解析服务，请重试或粘贴正文。')}
+  finally{setImporting(false)}
+ }
  useEffect(()=>{
   const c=new AbortController();const run=++generation.current
   workspaceRequest<Profile>('/profile',{signal:c.signal}).then(async p=>{
@@ -34,7 +52,7 @@ export default function ProfilePage(){
   finally{if(generation.current===run)setSuggesting(false)}
  }
  async function save(e:React.FormEvent){
-  e.preventDefault();if(!profile)return
+  e.preventDefault();if(!profile||importing||preview!==null)return
   if(!content.trim()||!name.trim()){setError('请填写档案名称和简历正文。');return}
   const run=++generation.current
   setBusy(true);setError('');setNotice('');setSuggesting(false)
@@ -53,7 +71,20 @@ export default function ProfilePage(){
   {!profile?<p>正在读取档案…</p>:<form className="surface profile-form" onSubmit={save} onChange={()=>setNotice('')}>
    <h2>简历与经历</h2>
    <label>档案名称<input required disabled={busy} value={name} onChange={e=>setName(e.target.value)}/></label>
-   <label>简历正文<textarea required disabled={busy} rows={14} value={content} onChange={e=>{generation.current++;setContent(e.target.value);setSuggestions(null);setSuggesting(false);setSuggestionError('')}} placeholder="技能、经历、项目与可量化成果…"/></label>
+   <label>从本机导入简历（PDF、DOCX、UTF-8 TXT 或 MD，最大 5 MB）
+    <input type="file" accept=".pdf,.docx,.txt,.md" disabled={busy||importing||preview!==null} onChange={e=>{const file=e.target.files?.[0];e.target.value='';if(file)void importFile(file)}}/>
+   </label>
+   <p className="muted">仅在本机提取文字，不调用模型。请核对排版和内容，应用后仍需手动保存。</p>
+   {importing&&<p role="status">正在提取正文…</p>}
+   {importError&&<p role="alert" className="feedback error">{importError}</p>}
+   {preview!==null&&<section>
+    <label>导入预览（可编辑）<textarea rows={12} value={preview} onChange={e=>setPreview(e.target.value)}/></label>
+    <div className="action-row">
+     <button type="button" disabled={!preview.trim()} onClick={()=>{editContent(preview);setPreview(null);setError('');setImportError('')}}>应用预览并替换下方正文</button>
+     <button type="button" onClick={()=>setPreview(null)}>取消导入</button>
+    </div>
+   </section>}
+   <label>简历正文<textarea required disabled={busy} rows={14} value={content} onChange={e=>editContent(e.target.value)} placeholder="技能、经历、项目与可量化成果…"/></label>
    <p className="muted">粘贴工作经历和技能即可，不必写联系方式。保存只写入本机；点击「获取建议」才会使用模型生成关键词，可能产生费用。</p>
    <h2>意向关键词</h2>
    <div className="job-tags" aria-label="已选择的关键词">{selected.map(word=><button type="button" key={word} disabled={busy} onClick={()=>setSelected(selected.filter(w=>w!==word))} aria-label={'移除关键词 '+word}>{word} ×</button>)}</div>
@@ -68,7 +99,7 @@ export default function ProfilePage(){
    <h2>求职偏好</h2>
    {([['city','期望城市'],['salary_min','最低月薪（元）'],['exclude_keywords','排除关键词（逗号分隔）']] as const).map(([key,label])=><label key={key}>{label}<input disabled={busy} type={key==='salary_min'?'number':'text'} min={key==='salary_min'?0:undefined} value={String(profile.preferences[key]??'')} onChange={e=>setProfile({...profile,preferences:{...profile.preferences,[key]:key==='salary_min'?Number(e.target.value):e.target.value}})}/></label>)}
    <label className="checkbox-label"><input type="checkbox" disabled={busy} checked={profile.preferences.remote_only} onChange={e=>setProfile({...profile,preferences:{...profile.preferences,remote_only:e.target.checked}})}/>仅考虑远程岗位</label>
-   <button className="primary-button" disabled={busy}>{busy?'正在保存…':'保存档案与偏好'}</button>
+   <button className="primary-button" disabled={busy||importing||preview!==null}>{busy?'正在保存…':'保存档案与偏好'}</button>
    {notice&&<p className="feedback" role="status">{notice}。<Link className="underline" to="/">回首页继续</Link></p>}
    {error&&<p className="feedback error">{error}</p>}
   </form>}

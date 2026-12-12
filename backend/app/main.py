@@ -1,4 +1,6 @@
 import logging
+import os
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -8,7 +10,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, JSONResponse
 from urllib.parse import urlsplit
 
-from app.database import init_db
+from app.database import DB_PATH, init_db
+from app.storage import prepare_upgrade
 from app.local_auth import WORKSPACE_ORIGINS, workspace_access
 from app.routes import jobs, tasks, resumes, ai, browser, config, applications, extension, workspace, chat, inbox
 from app.services import work_queue, discovery
@@ -25,7 +28,10 @@ logging.getLogger("app").setLevel(logging.DEBUG)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    marker = prepare_upgrade(DB_PATH, APP_VERSION)
     await init_db()
+    if marker is not None:
+        marker.write_text(APP_VERSION, encoding='utf8')
     await chat.recover()
     # Interrupt discovery-owned pending work before the shared queue can claim it.
     await discovery.start()
@@ -37,9 +43,8 @@ async def lifespan(app: FastAPI):
         await work_queue.stop()
 
 
-app = FastAPI(title="JobsIn", version="1.6.6", lifespan=lifespan)
-
-APP_VERSION = "1.6.6"
+APP_VERSION = '1.8.0-dev'
+app = FastAPI(title='JobsIn', version=APP_VERSION, lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -88,7 +93,16 @@ async def version():
     return {"version": APP_VERSION}
 
 # 前端静态文件（生产模式）— SPA 路由支持
-frontend_dist = Path(__file__).parent.parent.parent / "frontend" / "dist"
+resource_root = Path(sys._MEIPASS) if getattr(sys, 'frozen', False) else Path(__file__).resolve().parents[2]
+frontend_dist = resource_root / 'frontend' / 'dist'
+
+
+@app.get('/api/local/folders', dependencies=[Depends(workspace_access)])
+async def local_folders():
+    directory = Path(os.environ.get('JOBSIN_EXTENSION_DIR') or resource_root / 'chrome_extension')
+    return {'extension': str(directory) if (directory / 'manifest.json').is_file() else '',
+            'storage': str(DB_PATH.parent), 'desktop': os.environ.get('JOBSIN_DESKTOP') == '1'}
+
 if frontend_dist.exists():
     # 静态资源 (JS/CSS/images)
     app.mount("/assets", StaticFiles(directory=str(frontend_dist / "assets")), name="assets")

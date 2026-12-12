@@ -1,6 +1,11 @@
-from datetime import datetime
+import asyncio
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse
+
+from app.local_auth import workspace_access
+from app.services import resume_import
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
@@ -16,6 +21,30 @@ router = APIRouter()
 class ResumeUpdate(BaseModel):
     name: str = "默认简历"
     content: str
+
+
+_import_slots = asyncio.Semaphore(2)
+
+
+@router.post('/import', dependencies=[Depends(workspace_access)])
+async def import_resume(request: Request, format: str):
+    if format not in resume_import.FORMATS:
+        raise HTTPException(415, '仅支持 PDF、DOCX、UTF-8 TXT 或 Markdown，请转换格式。')
+    if _import_slots.locked():
+        raise HTTPException(429, '正在导入其他文件，请稍后重试。')
+    async with _import_slots:
+        data = bytearray()
+        async for chunk in request.stream():
+            if len(data) + len(chunk) > resume_import.MAX_BYTES:
+                raise HTTPException(413, '文件超过 5 MB，请精简后重试。')
+            data.extend(chunk)
+        if not data:
+            raise HTTPException(400, '文件为空，请选择有正文的文件。')
+        try:
+            content = await run_in_threadpool(resume_import.preview, format, bytes(data))
+        except resume_import.ImportFailure as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return JSONResponse({'content': content}, headers={'Cache-Control': 'no-store'})
 
 
 @router.get("")

@@ -11,9 +11,12 @@
     if (node.closest(owner) !== root) fail();
     return node;
   };
-  const one = (parent, selector) => {
+  const one = (parent, selector, guidance) => {
     const matches = [...parent.querySelectorAll(selector)].filter(visible);
-    if (matches.length !== 1) fail();
+    if (matches.length !== 1) {
+      if (guidance) throw new Error(guidance);
+      fail();
+    }
     return matches[0];
   };
   const value = (input, n) => {
@@ -25,9 +28,10 @@
   };
   function listRows() {
     assertPage();
-    const list = one(document, '[data-chat-list]');
+    const list = one(document, '[data-chat-list]', '当前页面不支持安全同步：无法识别唯一的会话列表。这不代表没有消息，请在 BOSS 查看。');
     const seen = new Set();
     const nodes = [...list.querySelectorAll('[data-chat-row]')].filter(visible);
+    if (!nodes.length) throw new Error('未找到能核实身份的可见会话，无法判断列表是否为空。请在 BOSS 查看。');
     if (nodes.length > 100) fail();
     return nodes.map(node => {
       if (node.closest('[data-chat-list]') !== list || node.parentElement?.closest('[data-chat-row]') || node.closest('[data-chat-active]')) fail();
@@ -48,7 +52,7 @@
     const {expected, expires_at} = command;
     if (expected.document_id !== documentId || expected.url !== location.href || !(Date.now() < expires_at * 1000)) fail();
     const rows = listRows().filter(({item}) => item.conversation_id === expected.conversation_id && item.recruiter_id === expected.recruiter_id);
-    if (rows.length !== 1) fail();
+    if (rows.length !== 1) throw new Error('无法在可见列表中核实所选会话和招聘者，请重新同步。');
     const {node, item} = rows[0];
     const active = '[data-conversation-id][data-recruiter-id][data-chat-active="true"]';
     const matchesTarget = root => root.dataset.conversationId === expected.conversation_id && root.dataset.recruiterId === expected.recruiter_id;
@@ -74,11 +78,12 @@
       } else if (roots.length === 1 && roots[0] !== prior[0]) fail();
       await new Promise(resolve => setTimeout(resolve, 250));
     }
-    fail();
+    throw new Error('无法核实所选会话的最新消息，请在 BOSS 打开该会话并检查。');
   }
   function read(receiptMode = false, readonly = false) {
     assertPage();
-    const root = one(document, '[data-conversation-id][data-recruiter-id][data-chat-active="true"]');
+    const root = one(document, '[data-conversation-id][data-recruiter-id][data-chat-active="true"]',
+      '无法核实当前收件人。请在 BOSS 手动选中对应会话；若已选中，当前页面可能不支持核验。');
     if (root.parentElement?.closest(owner)) fail();
     const list = owns(root, one(root, '[data-chat-messages][data-at-latest="true"]'));
     const allNodes = [...list.querySelectorAll('[data-chat-message], [data-message-id]')];
@@ -97,7 +102,7 @@
       const bounded = text.slice(0, 2000).replace(/[\uD800-\uDBFF]$/, '');
       return { id: messageId, direction: verified ? direction : 'unknown', text: bounded, truncated: text.length !== bounded.length };
     });
-    if (!messages.length || !visible(nodes.at(-1))) fail();
+    if (!messages.length || !visible(nodes.at(-1))) throw new Error('无法核实最新消息，请在 BOSS 查看原会话。');
     return {root, tail: nodes.at(-1), lastStatus: nodes.at(-1).dataset.sendStatus, snapshot: {
       document_id: documentId, url: location.href,
       conversation_id: value(root.dataset.conversationId, 200),

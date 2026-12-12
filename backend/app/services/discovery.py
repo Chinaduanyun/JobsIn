@@ -8,7 +8,7 @@ from app.database import async_session
 from app.models import CollectionTask, Job, Resume, SystemConfig
 from app.workspace_models import DiscoveryRun, JobProgress, WorkTask
 from app.services import work_queue
-from app.services.job_screening import enrich, preferences, terms
+from app.services.job_screening import enrich, posting_key, preferences, terms
 from app.services.scraper_factory import get_scraper
 from app.services.extension_bridge import extension_bridge
 from app.services.browser import boss_browser
@@ -51,7 +51,9 @@ async def create(data):
     return run
 
 
-async def queue_jobs(run_id, ids):
+async def queue_jobs(run_id, ids, seen=None):
+    if seen is None:
+        seen = set()
     for job_id in ids:
         async with async_session() as session:
             run = await session.get(DiscoveryRun, run_id)
@@ -64,8 +66,12 @@ async def queue_jobs(run_id, ids):
                 excluded = set(json.loads(run.excluded_ids)); excluded.add(job_id)
                 run.excluded_ids=json.dumps(sorted(excluded)); await session.commit(); continue
             if not job.description.strip(): continue
+            key = posting_key(job)
+            if key in seen: continue
         # enqueue_auto atomically records ownership in the same transaction as creation.
-        try: await work_queue.enqueue_auto(job_id, run_id)
+        try:
+            if await work_queue.enqueue_auto(job_id, run_id):
+                seen.add(key)
         except ValueError: continue
 
 
@@ -132,7 +138,8 @@ async def execute(run_id):
         existing = cfg.get('mode', 'collect') == 'existing'
         backlog=(await session.execute(select(Job.id).order_by(Job.id))).scalars().all() if existing or cfg['analyze_existing'] else []
     supplemented=True if existing else await supplement(run_id,backlog)
-    await queue_jobs(run_id,backlog)
+    seen = set()
+    await queue_jobs(run_id,backlog,seen)
     for keyword in (cfg['keywords'] if not existing and supplemented is not False else []):
         await refresh(run_id)
         async with async_session() as session:
@@ -151,7 +158,7 @@ async def execute(run_id):
             ids=(await session.execute(select(Job.id).where(Job.task_id==task_id))).scalars().all()
             task=await session.get(CollectionTask,task_id)
             failed=task.status!='completed'
-        await queue_jobs(run_id,ids)
+        await queue_jobs(run_id,ids,seen)
         if failed:
             async with async_session() as session:
                 run=await session.get(DiscoveryRun,run_id)

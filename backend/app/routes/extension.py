@@ -5,7 +5,9 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.services.job_screening import boss_detail_url, posting_url
 from sqlmodel import select
 
 from app.local_auth import extension_access
@@ -85,9 +87,14 @@ def _apply_job_fields(job: Job, data: CompanionSaveRequest) -> bool:
 async def _find_job_by_url(session: AsyncSession, url: str) -> Optional[Job]:
     if not url:
         return None
-    return (
-        await session.execute(select(Job).where(Job.url == url))
-    ).scalar_one_or_none()
+    canonical = boss_detail_url(url)
+    stmt = select(Job).where(Job.platform == 'boss').order_by(Job.id)
+    if not canonical:
+        return (await session.execute(stmt.where(Job.url == url))).scalars().first()
+    # Include legacy URLs containing tracking parameters and alternate BOSS hosts.
+    path = canonical.split('/job_detail/', 1)[1].split('?', 1)[0]
+    rows = (await session.execute(stmt.where(Job.url.contains('/job_detail/' + path)))).scalars()
+    return next((row for row in rows if posting_url(row.url) == canonical), None)
 
 
 async def _get_latest_analysis(session: AsyncSession, job_id: int) -> Optional[JobAnalysis]:
@@ -104,16 +111,19 @@ async def _get_latest_analysis(session: AsyncSession, job_id: int) -> Optional[J
 async def _get_or_create_job_from_page(
     data: CompanionSaveRequest,
     session: AsyncSession,
+    *, update_existing: bool = True,
 ) -> tuple[Job, bool]:
+    data = data.model_copy(update={'url': posting_url(data.url)})
+    await session.execute(text('BEGIN IMMEDIATE'))
     existing = await _find_job_by_url(session, data.url)
     if existing:
-        if _apply_job_fields(existing, data):
-            session.add(existing)
-            await session.commit()
-            await session.refresh(existing)
+        if update_existing:
+            _apply_job_fields(existing, data)
+        await session.commit()
+        await session.refresh(existing)
         return existing, False
 
-    job = Job(platform="boss", task_id=None)
+    job = Job(platform="boss", task_id=None, title=data.title, company=data.company)
     _apply_job_fields(job, data)
     session.add(job)
     await session.commit()
@@ -166,33 +176,9 @@ async def companion_save(data: CompanionSaveRequest, session: AsyncSession = Dep
     if not data.title:
         return {"saved": False, "reason": "缺少岗位标题"}
 
-    if data.url:
-        existing = await _find_job_by_url(session, data.url)
-        if existing:
-            return {"saved": False, "reason": "duplicate", "job_id": existing.id}
-
-    job = Job(
-        platform="boss",
-        title=data.title,
-        company=data.company,
-        salary=data.salary,
-        city=data.city,
-        experience=data.experience,
-        education=data.education,
-        description=data.description,
-        url=data.url,
-        hr_name=data.hr_name,
-        hr_title=data.hr_title,
-        hr_active=data.hr_active,
-        company_size=data.company_size,
-        company_industry=data.company_industry,
-        tags=data.tags,
-        task_id=None,
-    )
-    session.add(job)
-    await session.commit()
-    await session.refresh(job)
-    logger.info("[Companion] 保存岗位: %s @ %s (id=%d)", data.title, data.company, job.id)
+    job, created = await _get_or_create_job_from_page(data, session, update_existing=False)
+    if not created:
+        return {'saved': False, 'reason': 'duplicate', 'job_id': job.id}
     return {"saved": True, "job_id": job.id}
 
 

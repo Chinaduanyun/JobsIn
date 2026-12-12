@@ -95,6 +95,7 @@ export interface PaginatedResponse<T> {
 }
 
 export interface BrowserStatus {
+  security_check?: boolean
   launched: boolean
   logged_in: boolean
   headless: boolean

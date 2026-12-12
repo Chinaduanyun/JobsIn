@@ -2,12 +2,13 @@
 import asyncio
 import json
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 import test_workflow
 from app.models import Job, Resume, SystemConfig, CollectionTask, JobAnalysis
 from app.workspace_models import DiscoveryRun, WorkTask, JobProgress
 from app.services import discovery, work_queue
-from app.services.job_screening import enrich
+from app.services.job_screening import enrich, posting_key, posting_url
+from app.services.boss_scraper import BossScraper
 from app.routes.discovery import RunCreate
 from sqlmodel import select
 
@@ -93,6 +94,83 @@ class DiscoveryTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 release.set()
                 await work_queue.stop()
+
+    def test_identity_and_missing_information(self):
+        base = 'https://www.zhipin.com/job_detail/Ab_c.html'
+        self.assertEqual(posting_url(base+'?lid=x&securityId=test#top'),base)
+        for url in (base+'?jobId=2', base.replace('Ab','ab'), 'https://other.test/post?id=1',
+                    'https://www.zhipin.com/search?id=2', 'https://[broken'):
+            self.assertEqual(posting_url(url),url)
+            self.assertNotEqual(posting_url(url),base)
+        job = Job(platform='manual', title='Developer', company='A', description='Build APIs')
+        key = posting_key(job)
+        job.description=' Build  APIs '
+        self.assertEqual(posting_key(job),key)
+        job.description='Build UI'
+        self.assertNotEqual(posting_key(job),key)
+        job.company=' ';job.description='';job.city=' '
+        info=enrich(job,{'city':'杭州','salary_min':15000})
+        self.assertTrue({'description','city','salary','company'} <= set(info['structured']['missing_fields']))
+        self.assertEqual(info['screening']['matches'],[])
+        self.assertEqual(info['screening']['status'],'review')
+
+    async def test_collection_tracked_duplicates_do_not_consume_quota(self):
+        base='https://www.zhipin.com/job_detail/'
+        saved=base+'old.html?lid=old'
+        async with self.sessions() as s:
+            task=CollectionTask(keyword='Python',max_pages=2,target_new_jobs=2)
+            s.add_all([task,Job(title='Python',company='A',url=saved)])
+            await s.commit()
+        def page(*urls):
+            return {'success':True,'data':{'jobs':[{'title':'Python','company':'A','url':url} for url in urls]}}
+        pages=[page('https://foreign.test/job_detail/x.html','https://u@www.zhipin.com/job_detail/x.html',
+                    base+'old.html?lid=new','/job_detail/new.html?jobId=1&securityId=test',
+                    base+'new.html?lid=2&jobId=1'),
+               page(base+'new.html?jobId=1#top',base+'new.html?jobId=2',base+'extra.html')]
+        scraper=BossScraper()
+        with (patch('app.services.base_scraper.async_session_factory',self.sessions),
+              patch.object(discovery.extension_bridge.__class__,'connected',property(lambda _:True)),
+              patch.object(discovery.boss_browser.__class__,'logged_in',property(lambda _:True)),
+              patch.object(discovery.extension_bridge,'send_command',AsyncMock(side_effect=pages)),
+              patch.object(scraper,'_get_delay',AsyncMock(return_value=(0,0))),
+              patch.object(scraper,'fetch_detail',AsyncMock(side_effect=lambda url:{'description':'details'})) as fetch):
+            await asyncio.wait_for(scraper.run_task(task.id),3)
+            self.assertFalse(await scraper._save_job({'url':base+'old.html'},task.id))
+        self.assertEqual(fetch.await_count,2)
+        async with self.sessions() as s:
+            self.assertEqual((await s.get(CollectionTask,task.id)).total_collected,2)
+            urls=(await s.execute(select(Job.url).order_by(Job.id))).scalars().all()
+            self.assertEqual(urls,[saved,base+'new.html?jobId=1',base+'new.html?jobId=2'])
+
+    async def test_unique_ranked_recommendations_before_pagination(self):
+        base='https://www.zhipin.com/job_detail/'
+        urls=[base+'A.html?lid=1',base+'A.html?lid=2',base+'B.html']
+        async with self.sessions() as s:
+            jobs=[Job(title='Python',company='A',city='杭州',salary='20-25K',description='details',url=url) for url in urls]
+            s.add_all(jobs);await s.commit()
+            for job,score in zip(jobs,[.8,.9,.75]):
+                a=JobAnalysis(job_id=job.id,overall_score=score)
+                s.add(a);await s.flush()
+                digest=await work_queue.fingerprint(s,'analyze',job.id)
+                s.add(WorkTask(id=str(job.id),kind='analyze',job_id=job.id,fingerprint=digest,status='completed',result_json=json.dumps({'id':a.id})))
+            await s.commit()
+        run=await self.make_run()
+        await discovery.queue_jobs(run.id,[job.id for job in jobs])
+        self.assertEqual(discovery.serialize(await discovery.refresh(run.id))['queued'],2)
+        result=(await self.client.get('/api/discovery/opportunities?limit=1')).json()
+        self.assertEqual(result['total'],2)
+        self.assertEqual(result['items'][0]['url'],urls[1])
+        reasons=''.join(result['items'][0]['recommendation']['reasons'])
+        for evidence in ('杭州','Python','15,000'):
+            self.assertIn(evidence,reasons)
+        second=(await self.client.get('/api/jobs/recommendations?page=2&size=1')).json()
+        self.assertEqual(second['total'],2)
+        self.assertEqual(second['items'][0]['url'],urls[2])
+        self.assertEqual((await self.client.get('/api/jobs')).json()['total'],3)
+        async with self.sessions() as s:
+            s.add(JobProgress(job_id=jobs[1].id,stage='closed'));await s.commit()
+        result=(await self.client.get('/api/discovery/opportunities')).json()
+        self.assertEqual(result['items'][0]['url'],urls[0])
 
     def test_normalization_and_screening(self):
         job=Job(title='Python',company='x',salary='15-25K·14薪',city='杭州',description='支持远程办公')

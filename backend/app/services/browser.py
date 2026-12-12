@@ -43,6 +43,7 @@ class BossBrowser:
     def get_status(self) -> dict:
         return {
             "launched": extension_bridge.connected,
+            "security_check": extension_bridge.get_status()['security_check'],
             "logged_in": self.logged_in,
             "headless": False,
             "mode": "idle" if self.logged_in else self._mode,

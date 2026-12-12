@@ -144,6 +144,14 @@ def already_running(port, open_browser):
         except OSError:
             pass
     # A second double-click must not start another installer or interrupt a running job.
+    if is_jobsin(port):
+        print('JobsIn 已在运行，将打开已有工作台。若刚更新版本，请先在原启动窗口按 Ctrl+C，再启动新版。')
+        show_workspace(url, open_browser)
+        return True
+    raise SystemExit(f'无法使用端口 {port}。请检查是否有其他程序占用，或等原工作台启动完成后重试。')
+
+
+def is_jobsin(port):
     import http.client
     conn = http.client.HTTPConnection('127.0.0.1', port, timeout=2)
     try:
@@ -153,14 +161,12 @@ def already_running(port, open_browser):
         if (response.status == 200 and isinstance(schema, dict) and
                 isinstance(schema.get('info'), dict) and schema['info'].get('title') == 'JobsIn' and
                 isinstance(schema.get('paths'), dict) and '/api/workspace/status' in schema['paths']):
-            print('JobsIn 已在运行，将打开已有工作台。若刚更新版本，请先在原启动窗口按 Ctrl+C，再启动新版。')
-            show_workspace(url, open_browser)
             return True
     except (OSError, ValueError, http.client.HTTPException):
         pass
     finally:
         conn.close()
-    raise SystemExit(f'无法使用端口 {port}。请检查是否有其他程序占用，或等原工作台启动完成后重试。')
+    return False
 
 
 def start_server(port=27788, open_browser=True, python=VENV_PYTHON):
@@ -228,6 +234,8 @@ def main():
     if args.bundled_runtime:
         if args.rebuild or not frontend_ready():
             parser.error('离线启动包不支持重建，请重新解压完整的启动包')
+        os.environ['JOBSIN_DESKTOP'] = '1'
+        os.environ['JOBSIN_EXTENSION_DIR'] = str(DIR / 'chrome_extension')
         start_server(port=args.port, open_browser=not args.no_browser, python=sys.executable)
         return
     needs_build = args.rebuild or not frontend_ready()

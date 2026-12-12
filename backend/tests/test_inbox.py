@@ -86,6 +86,12 @@ class InboxTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(data['snapshot']['conversation_id'], id)
         return dict(conversation_id=id, anchor=data['snapshot']['anchor'], review_token=data['review_token'])
 
+    async def test_missing_rows_not_interpreted_as_empty(self):
+        saved = await self.post('sync')
+        self.items = []
+        self.assertIn('无法判断', (await self.post('sync', code=409))['detail'])
+        self.assertEqual(await self.get(''), saved)
+
     async def test_zero_jobs_multiple_contacts_unknown_and_agent_api(self):
         self.assertEqual((await self.client.get('/api/inbox')).status_code, 200)
         self.assertEqual((await self.client.post('/api/inbox/reply-draft', json={})).status_code, 422)

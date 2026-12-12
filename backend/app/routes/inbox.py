@@ -85,6 +85,9 @@ async def sync():
                 raise ValueError('invalid list identity')
         except (ValidationError, ValueError):
             raise HTTPException(409, '无法核实 BOSS 会话列表。') from None
+        # Older adapters cannot distinguish an empty inbox from missing row markers.
+        if not data.items:
+            raise HTTPException(409, '未找到能核实身份的可见会话，无法判断列表是否为空。请在 BOSS 查看。')
         source = json.dumps([Source.model_validate(raw).model_dump(), session], sort_keys=True)
         now = time.time()
         async with chat.async_session() as db:
@@ -145,6 +148,7 @@ async def open_conversation(data: Conversation):
             item = Summary.model_validate_json(row.summary)
             if last.id != item.anchor:
                 item.sender = item.time = ''
+            item.recruiter, item.company = snap.recruiter, snap.company
             item.sender = snap.recruiter if last.direction == 'incoming' else '我' if last.direction == 'outgoing' else item.sender
             # Opening can affect BOSS's own read marker; only a subsequent list read can verify it.
             item.unread = None

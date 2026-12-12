@@ -1,16 +1,17 @@
 import logging
-from pathlib import Path
+from app.storage import data_home
+from sqlalchemy.engine import URL
 from sqlmodel import SQLModel
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy import text
 
 logger = logging.getLogger(__name__)
 
-DB_PATH = Path(__file__).parent.parent / "data" / "findjobs.db"
-DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+DB_PATH = data_home() / 'findjobs.db'
+DB_PATH.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
 
 engine = create_async_engine(
-    f"sqlite+aiosqlite:///{DB_PATH}",
+    URL.create('sqlite+aiosqlite', database=str(DB_PATH)),
     echo=False,
     connect_args={"check_same_thread": False},
 )

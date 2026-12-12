@@ -7,7 +7,7 @@ from app.database import get_session
 from app.models import Job, JobAnalysis
 from app.workspace_models import DiscoveryRun, JobProgress
 from app.services import discovery
-from app.services.job_screening import enrich, preferences
+from app.services.job_screening import enrich, posting_key, preferences
 from app.routes.workspace import analysis_freshness
 
 router = APIRouter()
@@ -52,8 +52,7 @@ async def opportunities(limit:int=Query(20,ge=1,le=100),session:AsyncSession=Dep
     latest={}
     for a in rows:latest[a.job_id]=max(a.id,latest.get(a.job_id,0))
     for a in rows:
-        if a.id!=latest[a.job_id] or a.job_id in seen or a.overall_score<RECOMMENDATION_CUTOFF:continue
-        seen.add(a.job_id)
+        if a.id!=latest[a.job_id] or a.overall_score<RECOMMENDATION_CUTOFF:continue
         job=await session.get(Job,a.job_id)
         if not job:continue
         p=await session.get(JobProgress,job.id)
@@ -61,7 +60,10 @@ async def opportunities(limit:int=Query(20,ge=1,le=100),session:AsyncSession=Dep
         info=enrich(job,prefs)
         if info['screening']['status']=='excluded':continue
         if await analysis_freshness(session,job.id,a)!='current':continue
-        reasons=info['screening']['unknowns'] or ['确定性筛选未发现偏好冲突；分数来自当前档案分析']
+        key = posting_key(job)
+        if key in seen:continue
+        seen.add(key)
+        reasons = info['screening']['matches'] or [f'按当前档案评分，达到推荐门槛（{RECOMMENDATION_CUTOFF * 100:g} 分）；未发现明确不符的条件']
         items.append({**job.model_dump(mode='json'),**info,'stage':p.stage if p else 'new','note':p.note if p else '',
                       'analysis':a.model_dump(mode='json'),'analysis_freshness':'current','analysis_stale':False,
                       'detail_complete':bool(job.description.strip()),

@@ -39,6 +39,15 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         await self.engine.dispose()
         self.tempdir.cleanup()
 
+    async def test_companion_serialized_identity(self):
+        url = 'https://www.zhipin.com/job_detail/abc.html?jobId='
+        async def save(q):
+            return (await self.client.post('/api/extension/companion-save', json={'title':'岗位', 'url':url+q})).json()
+        results = await asyncio.gather(save('1&src=a'), save('1&src=b'))
+        self.assertEqual(sorted(r['saved'] for r in results), [False, True])
+        self.assertEqual(results[0]['job_id'], results[1]['job_id'])
+        self.assertTrue((await save('2'))['saved'])
+
     async def test_manual_job_without_resume_browser_or_ai(self):
         path = '/api/workspace/jobs/manual'
         data = {'title': '  客户经理 ', 'description': '负责客户服务', 'platform': 'boss'}
