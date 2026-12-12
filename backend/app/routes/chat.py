@@ -15,7 +15,8 @@ from sqlmodel import select
 
 from app.chat_models import ChatAttempt, ChatBinding, ChatDraft, InboxConversation
 from app.database import async_session
-from app.models import Job, Resume, SystemConfig
+from app.models import Job, Resume, SystemConfig, now_shanghai
+from app.workspace_models import JobProgress
 from app.services import ai_service
 from app.services.job_screening import boss_detail_url
 from app.services.extension_bridge import extension_bridge
@@ -363,6 +364,55 @@ async def outcome(attempt_id: str):
         return public(row)
 
 
+async def mark_contacted(db, attempt, snap):
+    # Called in the receipt transaction, never on opening, copying or a button click.
+    link = await db.get(ChatBinding, snap.conversation_id)
+    if not link or link.recruiter_id != snap.recruiter_id or snap.conversation_id.startswith('panel:'):
+        return
+    if attempt.scope == 'job' and (attempt.job_id != link.job_id or attempt.review_token != link.review_token):
+        return
+    job = await db.get(Job, link.job_id)
+    if not job or reviewed(job, link.snapshot) != link.review_token:
+        return
+    linked = Snapshot.model_validate_json(link.snapshot)
+    if any(getattr(linked, k) != getattr(snap, k) for k in
+           ('conversation_id', 'recruiter_id', 'recruiter', 'company', 'job_title')):
+        return
+    progress = await db.get(JobProgress, link.job_id)
+    if not progress:
+        db.add(JobProgress(job_id=link.job_id, stage='contacted'))
+    elif progress.stage in ('new', 'saved'):
+        progress.stage, progress.updated_at = 'contacted', now_shanghai()
+
+
+@router.post('/message-attempts/{attempt_id}/follow-up')
+async def follow_up(attempt_id: str):
+    """Observe only the open chat. Require our exact receipt in the readable history."""
+    async with _lock:
+        async with async_session() as db:
+            row = await db.get(ChatAttempt, attempt_id)
+            if not row or row.status != 'sent' or not row.receipt_id:
+                raise HTTPException(409, '还没有可跟踪的发送记录。')
+            original = Snapshot.model_validate_json(row.snapshot)
+        session = extension_bridge.extension_session
+        if not session or original.conversation_id.startswith('panel:'):
+            raise stale()
+        current_chat = await current(session)
+        if any(getattr(original, k) != getattr(current_chat, k) for k in (
+                'tab_id', 'document_id', 'url', 'conversation_id', 'recruiter_id', 'recruiter', 'company', 'job_title')):
+            raise stale()
+        pivot = next((i for i, m in enumerate(current_chat.messages) if m.id == row.receipt_id and
+                      m.direction == 'outgoing' and not m.truncated and m.text == row.text), None)
+        if pivot is None:
+            raise stale()
+        later = current_chat.messages[pivot + 1:]
+        if not later:
+            return {'state': 'waiting'}
+        if any(m.direction != 'incoming' for m in later):
+            return {'state': 'continued'}
+        return {'state': 'replied', 'count': len(later), 'latest': later[-1]}
+
+
 @router.post('/message-attempts/{attempt_id}/confirm')
 async def confirm(attempt_id: str):
     async with _lock:
@@ -428,11 +478,18 @@ async def confirm(attempt_id: str):
             pass
         finally:
             async with async_session() as db:
-                await db.execute(update(ChatAttempt).where(ChatAttempt.id == attempt_id, ChatAttempt.status == 'sending')
+                recorded = await db.execute(update(ChatAttempt).where(ChatAttempt.id == attempt_id, ChatAttempt.status == 'sending')
                                  .values(status=status, detail=detail, receipt_id=receipt_id,
                                          unresolved_conversation=snap.conversation_id if status == 'unknown' else None,
                                          slot=None if status == 'failed' else slot))
-                if status in ('sent', 'unknown'):
+                if recorded.rowcount and status == 'sent':
+                    try:
+                        async with db.begin_nested():
+                            await mark_contacted(db, row, snap)
+                    except (ValidationError, IntegrityError):
+                        # A stale link or concurrent stage edit must not drop the receipt.
+                        pass
+                if recorded.rowcount and status in ('sent', 'unknown'):
                     inbox_row = await db.get(InboxConversation, snap.conversation_id)
                     if inbox_row and inbox_row.recruiter_id == snap.recruiter_id:
                         summary = json.loads(inbox_row.summary)

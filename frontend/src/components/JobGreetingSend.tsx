@@ -5,7 +5,7 @@ import { request } from '@/lib/inbox'
 import './contact-route.css'
 import { matchesReview, resolveAttempt, type Attempt, type Recipient } from './chatAttempt'
 
-type Props = { id: number; text: string; url: string; disabled: boolean; onSending: (busy: boolean) => void; recruiter: string }
+type Props = { id: number; text: string; url: string; disabled: boolean; onSending: (busy: boolean) => void; recruiter: string; onSent: () => void; onFirst: () => void; onReturning: () => void }
 type Entry = {state:'first'|'existing'|'linked'|'unavailable'|'missing'|'manual'|'unclear'|'blocked'|'sent'|'focused'; conversation_id?:string; attempt?:Attempt}
 type Snapshot = Recipient & { review_token: string; last_attempt: Attempt | null }
 
@@ -16,13 +16,17 @@ async function post<T>(path: string, body: object): Promise<T> {
   return data
 }
 
-export default function JobGreetingSend({ id, text, url, disabled, onSending, recruiter }: Props) {
+export default function JobGreetingSend({ id, text, url, disabled, onSending, recruiter, onSent, onFirst, onReturning }: Props) {
+  const callbacks = useRef({onFirst,onReturning})
+  useEffect(()=>{callbacks.current={onFirst,onReturning}},[onFirst,onReturning])
   const [attempt, setAttempt] = useState<Attempt>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const guard = useRef(false)
   const [entry, setEntry] = useState<Entry>()
   const [copied, setCopied] = useState<string>()
+  const [handoff,setHandoff]=useState(false)
+  const [checking,setChecking]=useState(false)
   const [directText, setDirectText] = useState<string>()
   const direct = directText === text
   const safeUrl = /^https:\/\/www\.zhipin\.com\/job_detail\/[\w~-]+\.html(?:[?#].*)?$/.test(url) ? url : ''
@@ -38,12 +42,35 @@ export default function JobGreetingSend({ id, text, url, disabled, onSending, re
         if (controller.signal.aborted) return
         setEntry(result)
         if (result.attempt) setAttempt(result.attempt)
+        if (result.state==='first') callbacks.current.onFirst()
+        if (['linked','existing','sent','blocked'].includes(result.state)) callbacks.current.onReturning()
       }).catch(() => {
         if (!controller.signal.aborted) setEntry({state:'unclear'})
       })
     }, 0)
     return () => { clearTimeout(timer); controller.abort() }
   }, [id])
+
+  useEffect(()=>{
+    if(!handoff || entry?.state!=='first')return
+    const controller=new AbortController()
+    let checkingNow=false
+    async function check(){
+      if(document.visibilityState!=='visible' || checkingNow || guard.current || controller.signal.aborted)return
+      checkingNow=true;setChecking(true)
+      try{
+        const result=await request<Entry>(`/jobs/${id}/chat/entry`,{},controller.signal)
+        if(controller.signal.aborted)return
+        if(['existing','linked','blocked','sent'].includes(result.state)){
+          setEntry(result);setHandoff(false);callbacks.current.onReturning()
+          if(result.attempt)setAttempt(result.attempt)
+        }
+      }catch{ /* Keep the original draft available if the browser is busy. */ }
+      finally{checkingNow=false;if(!controller.signal.aborted)setChecking(false)}
+    }
+    document.addEventListener('visibilitychange',check)
+    return ()=>{controller.abort();document.removeEventListener('visibilitychange',check)}
+  },[handoff,entry,id])
 
   async function run(action: () => Promise<void>) {
     if (guard.current || disabled) return
@@ -81,7 +108,7 @@ export default function JobGreetingSend({ id, text, url, disabled, onSending, re
       </> : entry.state==='unavailable' ? <strong>该岗位的沟通按钮暂不可用</strong> : entry.state==='missing' || !safeUrl ? <strong>没有原岗位链接，可以先保存这份草稿。</strong> : <>
         <strong>{entry.state==='first'?'首次联系 · BOSS 显示「立即沟通」':'在原岗位联系招聘者'}</strong>
         <p>草稿会复制到剪贴板。BOSS 可能直接发出默认问候，先看页面提示，再决定是否粘贴。</p>
-        {!direct && <button type="button" className="primary-button" disabled={disabled || busy || !text.trim()} onClick={()=>void run(async()=>{
+        {!direct && !handoff && <button type="button" className="primary-button" disabled={disabled || busy || !text.trim()} onClick={()=>void run(async()=>{
           try { await navigator.clipboard.writeText(text) }
           catch { setError('无法自动复制，请选中上方草稿复制。'); setDirectText(text); return }
           setCopied(text)
@@ -91,16 +118,20 @@ export default function JobGreetingSend({ id, text, url, disabled, onSending, re
             }
             const result = await post<Entry>(base+'entry?focus=true',{})
             if (result.attempt) setAttempt(result.attempt)
-            else if (result.state!=='focused') setDirectText(text)
+            else if (result.state==='focused') setHandoff(true)
+            else setDirectText(text)
           } catch { setDirectText(text) }
         })}>{busy?'正在打开…':'复制草稿并打开原岗位 ↗'}</button>}
       </>}
-      {copied===text && <small role="status">草稿已复制，尚未发送。</small>}
+      {copied===text && <small role="status">草稿已复制，JobsIn 没有代发。</small>}
+      {handoff && <><small role="status">{checking?'正在核对原岗位…':'从 BOSS 返回后，将检查是否已建立对话。'}</small><Link className="primary-link" to="/messages" state={{recruiter}}>查看对方回复</Link></>}
       {safeUrl && <a className="text-link" href={safeUrl} target="_blank" rel="noreferrer">{direct?'打开原岗位 ↗':'只查看原岗位 ↗'}</a>}
     </section>}
     {attempt && <ChatReview attempt={attempt} disabled={disabled || busy} onResolve={() => void run(async () => {
       if (preview) setAttempt({ ...attempt, status: 'sending' })
-      setAttempt(await resolveAttempt(attempt, preview))
+      const resolved=await resolveAttempt(attempt, preview)
+      setAttempt(resolved)
+      if(resolved.status==='sent')onSent()
     })} />}
     {error && <p role="alert">{error}</p>}
     {unsafe && <Link to="/messages">查看消息记录</Link>}

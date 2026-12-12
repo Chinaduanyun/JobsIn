@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { Attempt } from './chatAttempt'
+import ReceiptFollowUp from './ReceiptFollowUp'
 
 const labels: Record<string, string> = {
   preview: '请核对收件人和完整正文，确认后才会发送。',
@@ -18,6 +19,7 @@ export function ChatReview({ attempt, disabled, onResolve }: {
     <p>收件人：<bdi>{attempt.recruiter}</bdi>（{attempt.recruiter_id}） · {attempt.company} · {attempt.job_title}</p>
     <p>正文：</p><blockquote style={{ whiteSpace: 'break-spaces', userSelect: 'text' }}>{attempt.text}</blockquote>
     <p role="status">{labels[attempt.status] ?? labels.unknown} {attempt.status === 'failed' && attempt.detail}</p>
+    {attempt.status==='sent' && attempt.receipt_id && <ReceiptFollowUp key={attempt.id} id={attempt.id}/>}
     {preview && <>
       <p>有效至 {new Date(attempt.expires_at * 1000).toLocaleTimeString()} · 最新消息 {attempt.anchor}</p>
       <button className="primary-button" type="button" disabled={disabled} onClick={onResolve}>确认发送一次</button>

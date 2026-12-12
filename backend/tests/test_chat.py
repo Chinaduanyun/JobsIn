@@ -148,10 +148,44 @@ class ChatTests(unittest.IsolatedAsyncioTestCase):
             await chat.confirm(duplicate['id'])
         self.assertEqual(len(self.sends), 1)
 
+    async def test_verified_receipt_updates_progress_and_tracks_only_exact_reply(self):
+        async with self.db() as db:
+            db.add(chat.JobProgress(job_id=1, stage='saved', note='保留这条备注'))
+            await db.commit()
+        attempt = await self.preview()
+        with self.assertRaises(HTTPException):
+            await chat.follow_up(attempt['id'])
+        await chat.confirm(attempt['id'])
+        async with self.db() as db:
+            progress = await db.get(chat.JobProgress, 1)
+            self.assertEqual((progress.stage, progress.note), ('contacted', '保留这条备注'))
+        with self.assertRaises(HTTPException):
+            await chat.follow_up(attempt['id'])
+        self.snap['messages'].append(dict(id='m2', direction='outgoing', text='你好', truncated=False))
+        self.snap['anchor'] = 'm2'
+        self.assertEqual(await chat.follow_up(attempt['id']), {'state':'waiting'})
+        self.snap['messages'].append(dict(id='m3', direction='incoming', text='周五方便吗？', truncated=False))
+        self.snap['anchor'] = 'm3'
+        self.assertEqual((await chat.follow_up(attempt['id']))['state'], 'replied')
+        self.snap['messages'][1]['text'] = '不同正文'
+        with self.assertRaises(HTTPException):
+            await chat.follow_up(attempt['id'])
+        self.assertEqual(len(self.sends), 1)
+
+    async def test_receipt_does_not_regress_interview(self):
+        async with self.db() as db:
+            db.add(chat.JobProgress(job_id=1, stage='interview'))
+            await db.commit()
+        await chat.confirm((await self.preview())['id'])
+        async with self.db() as db:
+            self.assertEqual((await db.get(chat.JobProgress, 1)).stage, 'interview')
+
     async def test_wrong_receiver_and_expiry_never_dispatch(self):
         row = await self.preview()
         self.snap['recruiter_id'] = 'not-hr1'
         self.assertEqual((await chat.confirm(row['id']))['status'], 'failed')
+        async with self.db() as db:
+            self.assertIsNone(await db.get(chat.JobProgress, 1))
         self.snap['recruiter_id'] = 'hr1'
         row = await self.preview()
         async with self.db() as db:

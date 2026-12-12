@@ -1,6 +1,6 @@
 import type { Job, JobAnalysis, Resume } from '@/types'
 export type Stage = 'new' | 'saved' | 'contacted' | 'interview' | 'closed'
-export const stages: Record<Stage, string> = {new:'待评估',saved:'已收藏',contacted:'已沟通（手动）',interview:'面试中',closed:'已结束'}
+export const stages: Record<Stage, string> = {new:'待评估',saved:'已收藏',contacted:'已沟通',interview:'面试中',closed:'已结束'}
 export type WorkspaceJob = Job & {stage: Stage; note?:string; analysis: JobAnalysis | null; analysis_freshness?: 'current'|'stale'|'unknown'}
 export interface WorkspaceTask {id:string;kind:string;status:string;progress:number;total:number;error?:string;created_at:string;result?:Record<string, unknown>}
 export interface Status {extension:{connected:boolean;logged_in:boolean;security_check?:boolean};resume_ready:boolean;ai_configured:boolean;counts:{jobs:number;analyzed:number;saved:number};tasks:WorkspaceTask[];agent:{cli:boolean;mcp:boolean}}

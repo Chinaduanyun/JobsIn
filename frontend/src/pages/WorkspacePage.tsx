@@ -35,15 +35,18 @@ export default function WorkspacePage({pipeline=false}:{pipeline?:boolean}){
  </>
 }
 
+function openingLine(title:string){return `您好，我对贵公司的${title.trim().slice(0,80)}岗位很感兴趣。想了解一下，这个岗位入职后最先需要解决的问题是什么？`}
 type Action='analyze'|'greeting'|'note'|'stage'
-const labels:Record<Action,string>={analyze:'分析岗位',greeting:'准备沟通',note:'备注',stage:'求职阶段'}
+const labels:Record<Action,string>={analyze:'分析岗位',greeting:'开始沟通',note:'备注',stage:'求职阶段'}
 function JobPanel({id,seed,close,updated}:{id:number;seed?:WorkspaceJob;close:()=>void;updated:()=>void}){
- const [job,setJob]=useState<Opportunity|undefined>(seed),[draft,setDraft]=useState(seed?.analysis?.greeting_text||'')
+ const [job,setJob]=useState<Opportunity|undefined>(seed),[draft,setDraft]=useState(seed?.analysis_freshness==='current'?seed.analysis?.greeting_text||'':'')
  const [task,setTask]=useState<WorkspaceTask|null>(null),[error,setError]=useState(''),[notice,setNotice]=useState(''),[saving,setSaving]=useState(false)
  const [action,setAction]=useState<Action|null>(null),[note,setNote]=useState(''),[nextStage,setNextStage]=useState<Stage>('new')
+ const [returning,setReturning]=useState(false)
+ const edited=useRef(false), firstContact=useRef(false), chain=useRef(false)
  const alive=useRef(true),dialog=useRef<HTMLDialogElement>(null),draftBox=useRef<HTMLTextAreaElement>(null)
  const busy=saving||!!(task&&activeTask(task)),analysis=job?.analysis
- useEffect(()=>{alive.current=true;const c=new AbortController();workspaceRequest<Opportunity>('/jobs/'+id,{signal:c.signal}).then(found=>{if(!c.signal.aborted){setJob(found);setDraft(found.analysis?.greeting_text||'')}}).catch(e=>{if(!c.signal.aborted)setError(String(e))});return()=>{alive.current=false;c.abort()}},[id])
+ useEffect(()=>{alive.current=true;const c=new AbortController();workspaceRequest<Opportunity>('/jobs/'+id,{signal:c.signal}).then(found=>{if(!c.signal.aborted){setJob(found);if(!edited.current)setDraft(found.analysis_freshness==='current'&&found.analysis?.greeting_text?found.analysis.greeting_text:firstContact.current?openingLine(found.title):'')}}).catch(e=>{if(!c.signal.aborted)setError(String(e))});return()=>{alive.current=false;c.abort()}},[id])
  useEffect(()=>{if(action)dialog.current?.showModal();else dialog.current?.close()},[action])
  useEffect(()=>{
   if(!task||!activeTask(task))return
@@ -58,6 +61,17 @@ function JobPanel({id,seed,close,updated}:{id:number;seed?:WorkspaceJob;close:()
       const found=await workspaceRequest<Opportunity>('/jobs/'+id)
       if(stopped)return
       setJob(found);setNotice(task.kind==='greeting'?'草稿已生成，可在下方编辑和复制。':'分析已更新。')
+      if(task.kind==='analyze' && chain.current){
+       chain.current=false
+       setTask(next)
+       if(found.analysis_freshness!=='current'){setError('档案已变化，请确认分析结果后再拟稿。');return}
+       setSaving(true)
+       try{
+        const queued=await workspaceRequest<{task_id:string}>('/greeting',{method:'POST',body:JSON.stringify({job_id:id,force:false})})
+        if(alive.current)setTask({id:queued.task_id,kind:'greeting',status:'pending',progress:0,total:1,created_at:''})
+       }catch(e){if(alive.current)setError(String(e))}finally{if(alive.current)setSaving(false)}
+       return
+      }
       if(task.kind==='greeting'){setDraft(String(next.result?.greeting_text||found.analysis?.greeting_text||''));draftBox.current?.scrollIntoView({behavior:'smooth',block:'center'})}
       updated()
      }
@@ -67,14 +81,26 @@ function JobPanel({id,seed,close,updated}:{id:number;seed?:WorkspaceJob;close:()
   },1800)
   return()=>{stopped=true;clearTimeout(timer)}
  },[task,id])
- function open(kind:Action){setError('');setNote(job?.note||'');setNextStage(job?.stage||'new');setAction(kind)}
+ function open(kind:Action){setReturning(false);setNotice('');setError('');setNote(job?.note||'');setNextStage(job?.stage||'new');setAction(kind)}
+ async function refreshProgress(){
+  try{
+   const found=await workspaceRequest<Opportunity>('/jobs/'+id)
+   if(alive.current){setJob(found);updated()}
+  }catch{if(alive.current)setError('发送结果已保留，刷新后可查看最新进度。')}
+ }
+ function prepareFirst(){
+  firstContact.current=true
+  if(job && !edited.current && !draft.trim())setDraft(openingLine(job.title))
+ }
  async function confirm(){
   if(!job||!action)return
   setSaving(true);setError('');setNotice('')
   try{
    if(action==='analyze'||action==='greeting'){
-    const t=await workspaceRequest<{task_id:string}>('/'+action,{method:'POST',body:JSON.stringify({job_id:id,force:action==='analyze'?!!analysis:!!draft})})
-    if(alive.current)setTask({id:t.task_id,kind:action,status:'pending',progress:0,total:1,created_at:''})
+    chain.current=action==='greeting' && job.analysis_freshness!=='current'
+    const kind=chain.current?'analyze':action
+    const t=await workspaceRequest<{task_id:string}>('/'+kind,{method:'POST',body:JSON.stringify({job_id:id,force:!chain.current && (kind==='analyze'?!!analysis:!!draft)})})
+    if(alive.current)setTask({id:t.task_id,kind,status:'pending',progress:0,total:1,created_at:''})
    }else{
     const patch=action==='note'?{note}:{stage:nextStage}
     await workspaceRequest('/jobs/'+id,{method:'PATCH',body:JSON.stringify(patch)})
@@ -98,14 +124,14 @@ function JobPanel({id,seed,close,updated}:{id:number;seed?:WorkspaceJob;close:()
    <JobFacts job={job}/>
    {analysis&&<section className="job-analysis"><h3>匹配分析 <strong>{Math.round(analysis.overall_score*100)} / 100</strong></h3><p className="muted">{job.analysis_freshness==='current'?'基于当前岗位与档案':'档案或输入已变化，请重新分析'} / {displayTime(analysis.created_at)}</p><p className="job-description">{analysis.suggestion}</p><ScoreBreakdown json={analysis.scores_json}/></section>}
    <hr/><h3>岗位原文</h3><p className="job-description">{job.description.trim()||'尚无岗位描述。'}</p>
-   <hr/><section className="draft-section"><h3>沟通草稿</h3><p className="muted">草稿可以直接编辑，准备沟通时会一起带过去。</p><textarea aria-label="沟通草稿" ref={draftBox} rows={7} value={draft} onChange={e=>setDraft(e.target.value)} placeholder="尚未生成草稿"/><button className="primary-button" disabled={busy} onClick={()=>open('greeting')}>用这份草稿沟通</button>{' '}<button disabled={!draft} onClick={async()=>{try{await navigator.clipboard.writeText(draft);setNotice('草稿已复制')}catch{setError('复制失败，请选择文本手动复制。')}}}>复制草稿</button></section>
+   <hr/><section className="draft-section"><h3>沟通草稿</h3><p className="muted">草稿可以直接编辑，准备沟通时会一起带过去。</p><textarea aria-label="沟通草稿" ref={draftBox} rows={7} disabled={busy} value={draft} onChange={e=>{edited.current=true;setDraft(e.target.value)}} placeholder="尚未生成草稿"/><button className="primary-button" disabled={busy} onClick={()=>open('greeting')}>用这份草稿沟通</button>{' '}<button disabled={!draft} onClick={async()=>{try{await navigator.clipboard.writeText(draft);setNotice('草稿已复制')}catch{setError('复制失败，请选择文本手动复制。')}}}>复制草稿</button></section>
   </>}
   <dialog ref={dialog} className="job-action-dialog" onCancel={e=>{if(saving)e.preventDefault();else setAction(null)}} onClose={()=>setAction(null)}>
    <form onSubmit={e=>{e.preventDefault();if(action!=='greeting')void confirm()}}>
     <div className="dialog-heading"><h2>{action?labels[action]:''}</h2><button type="button" aria-label="关闭弹窗" disabled={saving} onClick={()=>setAction(null)}>×</button></div>
     <p className="muted">{job?.title}</p>
     {action==='analyze'&&<p>{analysis?(job?.analysis_freshness==='current'?'已有当前档案的分析结果，再次分析将重新调用模型。':'已有分析已过期，将按最新档案重新分析。'):'将根据已保存的简历与偏好分析这个岗位。'}</p>}
-    {action==='greeting'&&job&&<><p>{facts(job.company,job.hr_name)}</p><label>发给招聘者的草稿<textarea rows={6} maxLength={1500} value={draft} onChange={e=>setDraft(e.target.value)} disabled={busy} placeholder="写一句开场白，或根据岗位分析生成草稿"/></label><div className="draft-options"><button type="button" disabled={busy||job.analysis_freshness!=='current'} onClick={()=>void confirm()}>{busy?'处理中…':draft?'重新生成草稿':'生成草稿'}</button><button type="button" disabled={busy||!draft.trim()} onClick={async()=>{try{await navigator.clipboard.writeText(draft);setError('');setNotice('草稿已复制')}catch{setError('请选中草稿手动复制。')}}}>复制草稿</button>{notice==='草稿已复制'&&<small role="status">已复制</small>}</div>{job.analysis_freshness!=='current'&&<p className="muted">可以手写开场白；使用 AI 生成需要先分析岗位。</p>}{job.platform==='boss'&&<JobGreetingSend key={id} id={id} url={job.url} text={draft} disabled={busy} onSending={setSaving} recruiter={job.hr_name}/>}</>}
+    {action==='greeting'&&job&&<><p>{facts(job.company,job.hr_name)}</p><details open={!returning} className="contact-draft"><summary>{returning?'查看或编辑已保存的开场白':'沟通草稿'}</summary><label>发给招聘者的草稿<textarea rows={6} maxLength={1500} value={draft} onChange={e=>{edited.current=true;setDraft(e.target.value);setNotice('')}} disabled={busy} placeholder="写一句开场白，或根据岗位分析生成草稿"/></label><div className="draft-options"><button type="button" disabled={busy} onClick={()=>void confirm()}>{busy?(task?.kind==='analyze'?'正在分析岗位…':'处理中…'):job.analysis_freshness!=='current'?'分析并生成开场白':draft?'用 AI 改写':'AI 生成草稿'}</button><button type="button" disabled={busy||!draft.trim()} onClick={async()=>{try{await navigator.clipboard.writeText(draft);setError('');setNotice('草稿已复制')}catch{setError('请选中草稿手动复制。')}}}>复制草稿</button>{notice==='草稿已复制'&&<small role="status">已复制</small>}</div>{job.analysis_freshness!=='current'&&<p className="muted">可直接编辑。选择「分析并生成开场白」会依次调用模型分析岗位和拟稿，可能产生费用。</p>}</details>{job.platform==='boss'&&<JobGreetingSend key={id} id={id} url={job.url} text={draft} disabled={busy} onSending={setSaving} recruiter={job.hr_name} onSent={()=>void refreshProgress()} onFirst={prepareFirst} onReturning={()=>setReturning(true)}/>}</>}
     {action==='note'&&<label>备注<textarea autoFocus rows={5} value={note} onChange={e=>setNote(e.target.value)} /></label>}
     {action==='stage'&&<label>求职阶段<select value={nextStage} onChange={e=>setNextStage(e.target.value as Stage)}>{Object.entries(stages).map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>}
     {error&&<p className="feedback error" role="alert">{error}</p>}
