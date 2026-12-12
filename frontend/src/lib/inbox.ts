@@ -13,7 +13,7 @@ export type Opened = {
 export type Prepared = {conversation_id:string; anchor:string; draft?:Draft; error?:string}
 export type Bridge = {connected:boolean; version:string; logged_in:boolean; security_check:boolean}
 export const chatURL = 'https://www.zhipin.com/web/geek/chat'
-export const pageSupported = (bridge?:Bridge) => !!bridge?.connected && ['1.6.17','1.6.18'].includes(bridge.version)
+export const pageSupported = (bridge?:Bridge) => !!bridge?.connected && ['1.6.17','1.6.18','1.6.19'].includes(bridge.version)
 export function connection(bridge?:Bridge) {
   if (!bridge) return '正在检查连接'
   if (!bridge.connected) return '扩展未连接'

@@ -38,8 +38,9 @@
       const wrapper=node.closest('.friend-content-warp');
       const scope=wrapper && all(wrapper,'.friend-content').length===1 ? wrapper : node;
       const id=address(scope);
-      const name=field(node,'.friend-name, .boss-name, .name, [data-recruiter-name]');
+      const name=field(node,'.title-box .name-box .name-text, .friend-name, .boss-name, .name, [data-recruiter-name]');
       const company=field(node,'.company-name, .company');
+      const preview=field(node,'.last-msg .last-msg-text');
       const lines=text(node).split(/\n+/).map(s=>s.trim()).filter(Boolean);
       const label=name || 'BOSS 联系人';
       const signature=JSON.stringify([label,company, name ? '' : lines.slice(0,3)]);
@@ -48,7 +49,7 @@
       if(ids.has(key))throw Error('有多个会话指向同一联系人，请在 BOSS 核对。');
       ids.add(key);
       return {node,id,name,company,item:{conversation_id:key,recruiter_id:key,recruiter:label,company,
-        sender:'',time:field(node,'.time, time').slice(0,100),preview:bounded(lines.filter(s=>s!==label&&s!==company).join(' · '),500),
+        sender:'',time:field(node,'.time, time').slice(0,100),preview:bounded(preview || lines.filter(s=>s!==label&&s!==company).join(' · '),500),
         direction:'unknown',unread:null,anchor:''}};
     });
   }
@@ -63,7 +64,7 @@
     if(row.id && panelId && row.id!==panelId)throw Error('正在切换会话，请稍后重试。');
     const position=all(root,'.chat-position-content');
     const title=position.length===1 ? field(position[0],'.job-name,.position-name,.job-title,a[href*="/job_detail/"]') : '';
-    const panelName=field(root,'.chat-header .name,.chat-header .boss-name,.chat-user-info .name,.boss-info .name');
+    const panelName=field(root,'.top-info-content .base-info .name-content .name-text,.chat-header .name,.chat-header .boss-name,.chat-user-info .name,.boss-info .name');
     const panelCompany=field(root,'.chat-header .company-name,.chat-position-content .company-name,.chat-user-info .company-name');
     if((panelName && row.name && panelName!==row.name)||(panelCompany && row.company && panelCompany!==row.company))throw Error('聊天窗口与所选联系人不一致，请重新读取。');
     const recruiter=panelName||row.name||row.item.recruiter;

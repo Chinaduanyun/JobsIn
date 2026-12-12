@@ -76,7 +76,7 @@ async def chat_page(data: ChatPageRequest):
         bridge = chat.extension_bridge
         if not bridge.connected:
             raise HTTPException(409, '请先连接 Chrome 扩展。')
-        if bridge.extension_version not in {'1.6.17', '1.6.18'}:
+        if bridge.extension_version not in chat.CHAT_PAGE_VERSIONS:
             raise HTTPException(409, '请在 Chrome 中重新加载最新版 JobsIn 助手。')
         if not bridge.logged_in or bridge.security_check:
             raise HTTPException(409, '请先在 Chrome 登录 BOSS 或完成验证。')
@@ -91,7 +91,7 @@ async def visible_snippets():
     # Unverified text is transient and never enters the recipient or draft tables.
     async with chat._lock:
         bridge = chat.extension_bridge
-        if bridge.extension_version not in {'1.6.17', '1.6.18'} or not bridge.logged_in or bridge.security_check:
+        if bridge.extension_version not in chat.CHAT_PAGE_VERSIONS or not bridge.logged_in or bridge.security_check:
             raise HTTPException(409, '请检查登录和扩展版本。')
         data = await chat.browser_command('bound_chat_visible', bridge.extension_session)
         snippets = data.get('snippets')

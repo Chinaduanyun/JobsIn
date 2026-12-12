@@ -75,7 +75,7 @@ export default function InboxPage() {
         if(!attempted && pageSupported(status) && status.logged_in && !status.security_check && !guard.current && document.visibilityState==='visible'){
           attempted=true;setOpening(true)
           const result=await request<{state:string}>('/inbox/chat-page',{focus:false},controller.signal)
-          if(status.version==='1.6.18' && !controller.signal.aborted && !guard.current){
+          if(status.version!=='1.6.17' && !controller.signal.aborted && !guard.current){
             initial.current?.abort();setLoading(false)
             const rows=await request<Item[]>('/inbox/sync',{},controller.signal)
             if(!controller.signal.aborted){setItems(rows);setSyncFailed(false);setPageState('已更新 BOSS 会话')}

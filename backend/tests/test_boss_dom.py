@@ -46,6 +46,25 @@ class BossDOMTests(unittest.TestCase):
         return self.page.evaluate('msg=>new Promise(resolve=>window.listener(msg,{id:"test"},resolve))',
                                   {'action':'bound_chat_'+action, 'command':{'expires_at':time.time()+10, **command}})
 
+    def test_visible_name_and_position_without_permanent_id(self):
+        self.page.evaluate('''() => {
+            const row=document.querySelector('.friend-content');
+            row.removeAttribute('data-boss-id');
+            row.innerHTML='<div class="title-box"><span class="name-box"><span class="name-text">林经理</span></span></div><div class="gray last-msg"><span class="last-msg-text">有时间聊聊吗？</span></div>';
+            const panel=document.querySelector('.chat-conversation');
+            panel.removeAttribute('data-boss-id');
+            panel.insertAdjacentHTML('afterbegin','<div class="top-info-content"><div class="base-info"><div class="name-content"><span class="name-text">林经理</span></div></div></div>');
+            panel.querySelector('.job-title').className='position-name';
+        }''')
+        listing = self.invoke('inbox_list')['data']
+        row = listing['items'][0]
+        self.assertEqual((row['recruiter'], row['preview']), ('林经理','有时间聊聊吗？'))
+        expected = {**row, 'document_id':listing['document_id'], 'url':listing['url']}
+        result = self.invoke('inbox_open', expected=expected)['data']
+        self.assertEqual(result['job_title'], '运营')
+        self.assertFalse(result['can_send'])
+        self.assertEqual(self.page.evaluate('clicks'),0)
+
     def test_single_send_verified_receipt(self):
         listing = self.invoke('inbox_list')['data']
         row = listing['items'][0]
