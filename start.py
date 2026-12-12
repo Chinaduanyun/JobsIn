@@ -16,6 +16,7 @@ JobsIn 跨平台一键启动脚本
 """
 
 import argparse
+import json
 import os
 import platform
 import shutil
@@ -123,6 +124,45 @@ def frontend_ready():
     return (dist / 'index.html').is_file() and (dist / 'assets').is_dir()
 
 
+def show_workspace(url, open_browser):
+    print(f'工作台已就绪：{url}（请保留原启动窗口，Ctrl+C 停止）', flush=True)
+    if open_browser:
+        try:
+            if webbrowser.open(url):
+                return
+        except (webbrowser.Error, OSError):
+            pass
+        print(f'请复制这个地址到 Chrome 地址栏：{url}')
+
+
+def already_running(port, open_browser):
+    url = f'http://127.0.0.1:{port}'
+    with socket.socket() as probe:
+        try:
+            probe.bind(('127.0.0.1', port))
+            return False
+        except OSError:
+            pass
+    # A second double-click must not start another installer or interrupt a running job.
+    import http.client
+    conn = http.client.HTTPConnection('127.0.0.1', port, timeout=2)
+    try:
+        conn.request('GET', '/openapi.json')
+        response = conn.getresponse()
+        schema = json.loads(response.read(2_000_000))
+        if (response.status == 200 and isinstance(schema, dict) and
+                isinstance(schema.get('info'), dict) and schema['info'].get('title') == 'JobsIn' and
+                isinstance(schema.get('paths'), dict) and '/api/workspace/status' in schema['paths']):
+            print('JobsIn 已在运行，将打开已有工作台。若刚更新版本，请先在原启动窗口按 Ctrl+C，再启动新版。')
+            show_workspace(url, open_browser)
+            return True
+    except (OSError, ValueError, http.client.HTTPException):
+        pass
+    finally:
+        conn.close()
+    raise SystemExit(f'无法使用端口 {port}。请检查是否有其他程序占用，或等原工作台启动完成后重试。')
+
+
 def start_server(port=27788, open_browser=True, python=VENV_PYTHON):
     """启动后端服务"""
     url = f'http://127.0.0.1:{port}'
@@ -150,12 +190,7 @@ def start_server(port=27788, open_browser=True, python=VENV_PYTHON):
         # Uvicorn can finish application startup before reporting a binding error.
         if server.poll() is not None:
             raise SystemExit(server.returncode or 1)
-        print(f'工作台已就绪：{url}（请保留此窗口，Ctrl+C 停止）', flush=True)
-        if open_browser:
-            try:
-                webbrowser.open(url)
-            except (webbrowser.Error, OSError):
-                pass  # The printed URL is always available.
+        show_workspace(url, open_browser)
         raise SystemExit(server.wait())
     except KeyboardInterrupt:
         print('\n已停止')
@@ -188,6 +223,8 @@ def main():
     print()
 
     check_python()
+    if not args.rebuild and already_running(args.port, not args.no_browser):
+        return
     if args.bundled_runtime:
         if args.rebuild or not frontend_ready():
             parser.error('离线启动包不支持重建，请重新解压完整的启动包')

@@ -39,6 +39,22 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         await self.engine.dispose()
         self.tempdir.cleanup()
 
+    async def test_manual_job_without_resume_browser_or_ai(self):
+        path = '/api/workspace/jobs/manual'
+        data = {'title': '  客户经理 ', 'description': '负责客户服务', 'platform': 'boss'}
+        copies = await asyncio.gather(*(self.client.post(path, json=data) for _ in range(2)))
+        self.assertEqual([r.status_code for r in copies], [200, 200])
+        self.assertEqual(sorted(r.json()['created'] for r in copies), [False, True])
+        self.assertEqual(copies[0].json()['id'], copies[1].json()['id'])
+        for bad in ({'description': '  '}, {'title': ''}, {'title': 'a' * 181}):
+            self.assertEqual((await self.client.post(path, json={**data, **bad})).status_code, 422)
+        result = (await self.client.get('/api/workspace/jobs')).json()
+        self.assertEqual(result['total'], 1)
+        row = result['items'][0]
+        self.assertEqual((row['platform'], row['title'], row['city']), ('manual', '客户经理', ''))
+        self.assertIsNone(row['analysis'])
+        self.assertEqual((await self.client.get('/api/workspace/status')).json()['tasks'], [])
+
     async def test_resume_save_update_reload(self):
         response = await self.client.post('/api/resumes', json={'name': 'QA', 'content': '# Test'})
         self.assertEqual(response.status_code, 200, response.text)

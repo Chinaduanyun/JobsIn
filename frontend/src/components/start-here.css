@@ -1,0 +1,15 @@
+.start-here { display:grid; grid-template-columns:minmax(0, 1.5fr) minmax(280px,1fr); gap:clamp(20px,4vw,52px); padding:clamp(18px,3vw,36px); align-items:start }
+.manual-entry button,.setup-path span,.setup-path small { display:inline-flex; align-items:center; gap:6px }
+.manual-entry p,.setup-path p,.setup-path small { color:var(--muted-foreground); font-size:13px; line-height:1.65 }
+.manual-entry fieldset { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; min-width:0; margin:20px 0 }
+.manual-entry label { font-size:14px; font-weight:500 }
+.manual-entry label:last-child { grid-column:1/-1 }
+.manual-entry :is(input,textarea) { display:block; margin-top:6px; width:100%; font-weight:400; padding:10px 12px; border:1px solid var(--border); border-radius:7px; resize:vertical }
+.manual-entry form:not([hidden]) { margin-block:12px }
+.setup-path { margin-block:16px; min-width:0 }
+.setup-path h3,.setup-path a { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:6px }
+.setup-path a { padding:14px 4px; font-size:14px; border-bottom:1px solid var(--border) }
+.setup-path a:hover,.setup-path a[aria-current] span { color:var(--primary); font-weight:600 }
+.setup-path svg { color:var(--primary) }
+@media(max-width:767px){.workspace-main .page-head:has([aria-label="刷新机会"]){display:flex;margin-bottom:16px}}
+@media(max-width:850px){.start-here,.manual-entry fieldset{grid-template-columns:minmax(0,1fr)}.start-here{gap:8px}}

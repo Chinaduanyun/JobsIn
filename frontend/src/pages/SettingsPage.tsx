@@ -1,5 +1,5 @@
 import { useEffect, useState, type ChangeEvent } from 'react'
-import { useLocation } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -29,7 +29,7 @@ const speedFields = [
 export default function SettingsPage() {
   const {hash} = useLocation()
   useEffect(() => {
-    if (hash === '#browser' || hash === '#model') document.getElementById(hash.slice(1))?.scrollIntoView()
+    if (hash === '#browser' || hash === '#model' || hash === '#login') document.getElementById(hash.slice(1))?.scrollIntoView()
   }, [hash])
 
   const [cfg, setCfg] = useState<SystemConfig>({})
@@ -37,9 +37,15 @@ export default function SettingsPage() {
   const [error, setError] = useState('')
   const [version, setVersion] = useState('')
   const [extConnected, setExtConnected] = useState(false)
+  const [copyHint, setCopyHint] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [loaded, setLoaded] = useState(false)
 
   useEffect(() => {
-    configApi.get().then(data => setCfg({...data, ai_api_key: ''})).catch(e => setError(String(e)))
+    configApi.get().then(data => {
+      setCfg({...data, ai_api_key: ''})
+      setLoaded(true)
+    }).catch(() => setError('设置未能读取。请确认启动窗口仍在运行，然后刷新本页。'))
     fetch('/api/version').then(r => r.json()).then(d => setVersion(d.version)).catch(() => {})
     const checkExt = () => {
       extensionApi.status().then(s => setExtConnected(s.connected)).catch(() => setExtConnected(false))
@@ -50,6 +56,8 @@ export default function SettingsPage() {
   }, [])
 
   const handleSave = async () => {
+    if (saving || !loaded) return
+    setSaving(true)
     setSaved(false)
     setError('')
     try {
@@ -58,9 +66,11 @@ export default function SettingsPage() {
       const result = await configApi.update(values)
       setCfg({...result, ai_api_key: ''})
       setSaved(true)
-      setTimeout(() => setSaved(false), 2000)
+
     } catch (e: unknown) {
       setError(e instanceof Error ? e.message : '保存失败，请重试')
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -103,14 +113,27 @@ export default function SettingsPage() {
               <li>回到此页确认「已连接」；如果更新了扩展，请刷新已打开的 BOSS 页面</li>
             </ol>
           </div>
+          {!extConnected && <>
+            <Button variant="outline" onClick={async () => {
+              try {
+                await navigator.clipboard.writeText('chrome://extensions/')
+                setCopyHint('已复制。新建 Chrome 标签页，粘贴到地址栏后按回车。')
+              } catch { setCopyHint('复制失败，请在地址栏手动输入 chrome://extensions/') }
+            }}>复制扩展管理页地址</Button>
+            <p role="status">{copyHint}</p>
+          </>}
           {extConnected && (
             <p className="text-green-600">扩展已连接。第二步：在下方确认 BOSS 登录状态。</p>
           )}
         </CardContent>
       </Card>
 
-      <BrowserPanel />
+      <div id="login">
+        {!extConnected && <p className="mb-2 text-sm">登录需要先连接扩展。<a href="#browser" className="underline">查看安装步骤</a></p>}
+        <BrowserPanel />
+      </div>
 
+      <fieldset disabled={!loaded || saving} className="min-w-0 space-y-6" onChange={() => setSaved(false)}>
       {/* AI Config */}
       <Card id="model">
         <CardHeader>
@@ -118,7 +141,7 @@ export default function SettingsPage() {
         </CardHeader>
         <CardContent className="space-y-4">
           <p className="text-sm text-muted-foreground">密钥：{cfg.ai_key_configured === 'true' ? '已配置' : '未配置'}。只写不读；留空保留现有密钥。</p>
-          <p className="text-sm text-muted-foreground">接口地址、密钥和模型 ID 由你的模型服务提供。填写后，点击「保存 AI 与采集设置」。</p>
+          <p className="text-sm text-muted-foreground">这些信息由模型服务商提供，不是 BOSS 密码。使用云模型时，分析所需的简历和岗位内容会发给该服务商，可能产生费用。只想整理岗位？<Link className="underline" to="/">跳过，返回首页</Link></p>
           {configFields.map((f) => (
             <div key={f.key}>
               <Label htmlFor={f.key}>{f.label}</Label>
@@ -158,12 +181,15 @@ export default function SettingsPage() {
 
           <Separator />
 
+          {error && <p className="text-sm text-destructive">{error}</p>}
           <Button onClick={handleSave}>
             <Save className="h-4 w-4 mr-1" />
-            {saved ? '已保存 ✓' : '保存 AI 与采集设置'}
+            {saving ? '正在保存…' : saved ? '已保存 ✓' : '保存 AI 与采集设置'}
           </Button>
         </CardContent>
       </Card>
+      </fieldset>
+      {saved && <p role="status">设置已保存，尚未测试模型连接。<Link to="/" className="underline">回首页继续</Link></p>}
     </div>
   )
 }

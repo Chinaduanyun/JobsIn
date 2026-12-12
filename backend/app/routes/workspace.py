@@ -2,7 +2,9 @@ import json
 from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.local_auth import workspace_access
 from sqlmodel import select, func
 from app.database import get_session
 from app.models import Job, JobAnalysis, Resume, SystemConfig, now_shanghai
@@ -84,6 +86,30 @@ async def status(session:AsyncSession=Depends(get_session)):
     }
     tasks=(await session.execute(select(WorkTask).order_by(WorkTask.created_at.desc()).limit(20))).scalars().all()
     return {'extension':extension_bridge.get_status(),'resume_ready':bool(resume and resume.content.strip()),'ai_configured':bool(key and key.value),'counts':counts,'tasks':[work_queue.serialize(t) for t in tasks],'agent':{'cli':True,'mcp':True}}
+
+class ManualJob(BaseModel):
+    title: str = Field(max_length=180)
+    company: str = Field(default='', max_length=180)
+    description: str = Field(max_length=50000)
+
+
+@router.post('/jobs/manual', dependencies=[Depends(workspace_access)])
+async def save_manual_job(data: ManualJob, session: AsyncSession = Depends(get_session)):
+    fields = {name: value.strip() for name, value in data.model_dump().items()}
+    if not fields['title'] or not fields['description']:
+        raise HTTPException(422, '请填写岗位名称和岗位描述。')
+    # Serialize the lookup + insert, including double clicks across different tabs.
+    await session.execute(text('BEGIN IMMEDIATE'))
+    existing = (await session.execute(select(Job.id).filter_by(platform='manual', **fields))).scalars().first()
+    if existing is not None:
+        return {'id': existing, 'created': False}
+    job = Job(platform='manual', **fields)
+    session.add(job)
+    await session.flush()
+    job_id = job.id
+    await session.commit()
+    return {'id': job_id, 'created': True}
+
 
 @router.get('/jobs')
 async def jobs(keyword:str='',stage:str='',page:int=Query(1,ge=1),size:int=Query(30,ge=1,le=100),session:AsyncSession=Depends(get_session)):
