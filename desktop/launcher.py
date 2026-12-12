@@ -185,7 +185,57 @@ def main():
         service.join(timeout=15)
 
 
+def offline_check():
+    """Exercise the shipped runtime without touching user data or launching a browser."""
+    import tempfile
+    import time
+    import http.client
+    import json
+    import tkinter as tk
+    tk.Tcl()
+    with tempfile.TemporaryDirectory() as folder:
+        os.environ.update(HOME=folder, LOCALAPPDATA=folder, USERPROFILE=folder)
+        with socket.socket() as sock:
+            sock.bind((HOST, 0))
+            global PORT
+            PORT = sock.getsockname()[1]
+        service = Service()
+        service.start()
+        try:
+            for _ in range(200):
+                if service.server and service.server.started:
+                    break
+                if not service.is_alive():
+                    return 1
+                time.sleep(.1)
+            else:
+                return 1
+            for path in ['/', '/settings', '/api/health', '/api/local/folders', '/api/config', '/api/resumes/import?format=txt']:
+                conn = http.client.HTTPConnection(HOST, PORT, timeout=10)
+                try:
+                    if path.startswith('/api/resumes'):
+                        conn.request('POST', path, b'Example resume', {'Content-Type':'application/octet-stream'})
+                    else:
+                        conn.request('GET', path)
+                    response = conn.getresponse()
+                    body = response.read()
+                    if response.status != 200 or not body:
+                        return 2
+                    if path == '/api/local/folders' and not Path(json.loads(body)['storage']).resolve().is_relative_to(Path(folder).resolve()):
+                        return 3
+                    if path.startswith('/api/resumes') and b'Example resume' not in body:
+                        return 4
+                finally:
+                    conn.close()
+            return 0
+        finally:
+            service.stop()
+            service.join(timeout=15)
+
+
 if __name__ == '__main__':
     import multiprocessing
     multiprocessing.freeze_support()
+    if sys.argv[1:] == ['--offline-check']:
+        sys.exit(offline_check())
     main()
